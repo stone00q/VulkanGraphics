@@ -13,7 +13,7 @@
 #include <vector>
 
 #include "vulkan/vulkan.h"
-#include "VulkanTools.h"
+#include <stdexcept>
 
 namespace vks
 {	

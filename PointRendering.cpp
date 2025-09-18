@@ -1,1041 +1,1351 @@
 ﻿#include "PointRendering.h"
-#define VK_KHR_WIN32_SURFACE_EXTENSION_NAME "VK_KHR_win32_surface"
-/*
-* Vulkan Example base class
-*
-* Copyright (C) 2016-2025 by Sascha Willems - www.saschawillems.de
-*
-* This code is licensed under the MIT license (MIT) (http://opensource.org/licenses/MIT)
-*/
-void MyVulkanBase::cleanup() {
-	vkDestroyInstance(instance, nullptr);
-	glfwDestroyWindow(window);
-	glfwTerminate();
+
+
+void VtpPointRenderer::initWindow() {
+    glfwInit();
+    glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+    window = glfwCreateWindow(width, height, "Vulkan VTP Point Renderer", nullptr, nullptr);
+    setupGLFWCallbacks(window);
+    //初始化窗口时间的输入
+
 }
-VkResult MyVulkanBase::createInstance()//？？？glfw的扩展没放进去
-{
-	std::vector<const char*> instanceExtensions = {
-		VK_KHR_SURFACE_EXTENSION_NAME ,
-		VK_KHR_WIN32_SURFACE_EXTENSION_NAME//Enable surface extensions
-	};
+void VtpPointRenderer::initVulkan() {
+    //先读入要渲染的点数据
+    std::cout << "Loading VTP file from: " << VTP_FILE_PATH << std::endl;
+    loadVTP(VTP_FILE_PATH);
+    std::cout << "Successfully loaded " << vertices.size() << " points." << std::endl;
 
-	// Get extensions supported by the instance and store for later use
-	uint32_t extCount = 0;
-	vkEnumerateInstanceExtensionProperties(nullptr, &extCount, nullptr);
-	if (extCount > 0)
-	{
-		std::vector<VkExtensionProperties> extensions(extCount);
-		if (vkEnumerateInstanceExtensionProperties(nullptr, &extCount, &extensions.front()) == VK_SUCCESS)
-		{
-			for (VkExtensionProperties& extension : extensions)
-			{
-				supportedInstanceExtensions.push_back(extension.extensionName);
-			}
-		}
-	}
 
-	//// Enabled requested instance extensions
-	//if (!enabledInstanceExtensions.empty())
-	//{
-	//	for (const char* enabledExtension : enabledInstanceExtensions)
-	//	{
-	//		// Output message if requested extension is not available
-	//		if (std::find(supportedInstanceExtensions.begin(), supportedInstanceExtensions.end(), enabledExtension) == supportedInstanceExtensions.end())
-	//		{
-	//			std::cerr << "Enabled instance extension \"" << enabledExtension << "\" is not present at instance level\n";
-	//		}
-	//		instanceExtensions.push_back(enabledExtension);
-	//	}
-	//}
+    // =================================================================
+   // 阶段 1: Vulkan 基础组件 (核心环境搭建)
+   // =================================================================
+    createInstance();           // 1. 创建实例
+    //setupDebugMessenger();    // 2. (可选) 设置调试回调
+    createSurface();            // 3. 创建窗口表面
+    pickPhysicalDevice();       // 4. 选择物理设备 (GPU)
+    createLogicalDevice();      // 5. 创建逻辑设备和队列
+    vkGetPhysicalDeviceMemoryProperties(physicalDevice, &memoryProperties);
 
-	VkApplicationInfo appInfo{
-		.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
-		.pApplicationName = name.c_str(),
-		.applicationVersion= VK_MAKE_VERSION(1, 0, 0),
-		.pEngineName = "No Engine",//????
-		.engineVersion = VK_MAKE_VERSION(1, 0, 0),
-		.apiVersion = apiVersion
-	};
+    // =================================================================
+    // 阶段 2: 交换链 (与显示相关的部分)
+    // =================================================================
+    createSwapChain();          // 6. 创建交换链
+    createImageViews();         // 7. 为交换链中的每个图像创建视图
 
-	VkInstanceCreateInfo instanceCreateInfo{
-		.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
-		.pApplicationInfo = &appInfo
-	};
+    // =================================================================
+    // 
+    // 
+    //     // =================================================================
+    // 阶段 4: 帧缓冲与命令处理
+    // =================================================================
+    createCommandPool();        // 12. 创建命令池
+    createCommandBuffers();     // 13. 分配命令缓冲
+    // 阶段 3: 图形管线 (核心渲染状态设置)
+    // 必须按照严格的依赖顺序创建
+    // =================================================================
+    createRenderPass();         // 8. 创建渲染流程 (定义渲染的附件和子流程)
+    //createDescriptorSetLayout();// 9. 创建描述符集布局 (定义UBO等资源如何绑定到着色器)
+    // createPipelineLayout();  // 注意: 您的代码里没有这个函数，但它通常在这里
+                                // 它依赖于 DescriptorSetLayout，被 Pipeline 创建所依赖
+    createVertexBuffer();       // 14. 创建顶点缓冲 (将顶点数据上传到GPU)
+    createUniformBuffers();      // 15. 创建统一缓冲 (用于MVP矩阵等)//数据缓冲必须在描述符之前
+    setupDescriptors();//从descriptorpool->descriptorSetLayout---->descriptorSet
+    createGraphicsPipeline();   // 10. 创建图形管线 (依赖 RenderPass 和 PipelineLayout)
+    createFramebuffers();       // 11. 创建帧缓冲 (依赖 ImageView 和 RenderPass)
 
-	//VkDebugUtilsMessengerCreateInfoEXT debugUtilsMessengerCI{};
-	//if (settings.validation) {
-	//	vks::debug::setupDebugingMessengerCreateInfo(debugUtilsMessengerCI);
-	//	debugUtilsMessengerCI.pNext = instanceCreateInfo.pNext;
-	//	instanceCreateInfo.pNext = &debugUtilsMessengerCI;
-	//}
 
-	// Enable the debug utils extension if available (e.g. when debugging tools are present)
-	if (settings.validation || std::find(supportedInstanceExtensions.begin(), supportedInstanceExtensions.end(), VK_EXT_DEBUG_UTILS_EXTENSION_NAME) != supportedInstanceExtensions.end()) {
-		instanceExtensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
-	}
 
-	if (!instanceExtensions.empty()) {//考虑是否要添加验证曾validation的扩展
-		instanceCreateInfo.enabledExtensionCount = (uint32_t)instanceExtensions.size();
-		instanceCreateInfo.ppEnabledExtensionNames = instanceExtensions.data();
-	}
 
-	//// The VK_LAYER_KHRONOS_validation contains all current validation functionality.
-	//// Note that on Android this layer requires at least NDK r20
-	//const char* validationLayerName = "VK_LAYER_KHRONOS_validation";
-	//if (settings.validation) {
-	//	// Check if this layer is available at instance level
-	//	uint32_t instanceLayerCount;
-	//	vkEnumerateInstanceLayerProperties(&instanceLayerCount, nullptr);
-	//	std::vector<VkLayerProperties> instanceLayerProperties(instanceLayerCount);
-	//	vkEnumerateInstanceLayerProperties(&instanceLayerCount, instanceLayerProperties.data());
-	//	bool validationLayerPresent = false;
-	//	for (VkLayerProperties& layer : instanceLayerProperties) {
-	//		if (strcmp(layer.layerName, validationLayerName) == 0) {
-	//			validationLayerPresent = true;
-	//			break;
-	//		}
-	//	}
-	//	if (validationLayerPresent) {
-	//		instanceCreateInfo.ppEnabledLayerNames = &validationLayerName;
-	//		instanceCreateInfo.enabledLayerCount = 1;
-	//	}
-	//	else {
-	//		std::cerr << "Validation layer VK_LAYER_KHRONOS_validation not present, validation is disabled";
-	//	}
-	//}
-
-	//// If layer settings are defined, then activate the sample's required layer settings during instance creation.
-	//// Layer settings are typically used to activate specific features of a layer, such as the Validation Layer's
-	//// printf feature, or to configure specific capabilities of drivers such as MoltenVK on macOS and/or iOS.
-	//VkLayerSettingsCreateInfoEXT layerSettingsCreateInfo{ .sType = VK_STRUCTURE_TYPE_LAYER_SETTINGS_CREATE_INFO_EXT };
-	//if (enabledLayerSettings.size() > 0) {
-	//	layerSettingsCreateInfo.settingCount = static_cast<uint32_t>(enabledLayerSettings.size());
-	//	layerSettingsCreateInfo.pSettings = enabledLayerSettings.data();
-	//	layerSettingsCreateInfo.pNext = instanceCreateInfo.pNext;
-	//	instanceCreateInfo.pNext = &layerSettingsCreateInfo;
-	//}
-
-	VkResult result = vkCreateInstance(&instanceCreateInfo, nullptr, &instance);
-	//// If the debug utils extension is present we set up debug functions, so samples can label objects for debugging
-	//if (std::find(supportedInstanceExtensions.begin(), supportedInstanceExtensions.end(), VK_EXT_DEBUG_UTILS_EXTENSION_NAME) != supportedInstanceExtensions.end()) {
-	//	vks::debugutils::setup(instance);
-	//}
-
-	return result;
+    // =================================================================
+    // 阶段 6: 同步对象
+    // =================================================================
+    createSyncObjects();        // 18. 创建信号量和栅栏
 }
+VtpPointRenderer::VtpPointRenderer() {
+    //一些初始化，比如titile名字之类的
+    //这里就初始化了camera
+    camera.type = Camera::CameraType::lookat;
+    camera.setPosition(glm::vec3(5.5f, -1.85f, -18.5f));
+    camera.setRotation(glm::vec3(-17.2f, -4.7f, 0.0f));
+    camera.setPerspective(60.0f, (float)width / (float)height, 1.0f, 256.0f);
+}
+VtpPointRenderer::~VtpPointRenderer() {
+    //先清除swapchain
+    if (swapChain != VK_NULL_HANDLE) {
+        for (auto i = 0; i < swapChainImageViews.size(); i++) {
+            vkDestroyImageView(device, swapChainImageViews[i], nullptr);
+        }
+        vkDestroySwapchainKHR(device, swapChain, nullptr);
+    }
+    if (surface != VK_NULL_HANDLE) {
+        vkDestroySurfaceKHR(instance, surface, nullptr);
+    }
+    surface = VK_NULL_HANDLE;
+    swapChain = VK_NULL_HANDLE;
+
+    if (descriptorPool != VK_NULL_HANDLE) {
+        vkDestroyDescriptorPool(device, descriptorPool, nullptr);
+        vkDestroyDescriptorSetLayout(device, descriptorSetLayout, nullptr);
+    }
+    destroyCommandBuffers();
+    vkDestroyCommandPool(device, commandPool, nullptr);
+    if (renderPass != VK_NULL_HANDLE) {
+        vkDestroyRenderPass(device, renderPass, nullptr);
+    }
+    for (auto& frameBuffer : swapChainFramebuffers) {
+        vkDestroyFramebuffer(device, frameBuffer, nullptr);
+    }
+    for (auto& shaderModule : shaderModules) {
+        vkDestroyShaderModule(device, shaderModule, nullptr);
+    }
+    vkDestroyPipeline(device, graphicsPipeline, nullptr);
+    vkDestroyPipelineLayout(device, pipelineLayout, nullptr);
 
 
+    for (auto& fence : waitFences) {
+        vkDestroyFence(device, fence, nullptr);
+    }
+    for (auto& semaphore : presentCompleteSemaphores) {
+        vkDestroySemaphore(device, semaphore, nullptr);
+    }
+    for (auto& semaphore : renderCompleteSemaphores) {
+        vkDestroySemaphore(device, semaphore, nullptr);
+    }
 
-void MyVulkanBase::createCommandBuffers()
-{
-	VkCommandBufferAllocateInfo cmdBufAllocateInfo{
-		.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
-		.commandPool = cmdPool,
-		.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
-		.commandBufferCount = static_cast<uint32_t>(drawCmdBuffers.size()),
-	};
-	VK_CHECK_RESULT(vkAllocateCommandBuffers(device, &cmdBufAllocateInfo, drawCmdBuffers.data()));
+    //清理每一块buffer
+    vkDestroyBuffer(device, vertexBuffer, nullptr);
+    vkFreeMemory(device, vertexBufferMemory, nullptr);
+    for (auto& up : uniformBuffers) {
+        up.destroy();
+    }
+    vkDestroyDevice(device, nullptr);
+
+    if (enableValidationLayers) {
+        auto func = (PFN_vkDestroyDebugUtilsMessengerEXT)vkGetInstanceProcAddr(instance, "vkDestroyDebugUtilsMessengerEXT");
+        if (func != nullptr) {
+            func(instance, debugMessenger, nullptr);
+        }
+    }
+
+    vkDestroyInstance(instance, nullptr);
+    glfwDestroyWindow(window);
+    glfwTerminate();
 }
 
-void MyVulkanBase::destroyCommandBuffers()
-{
-	vkFreeCommandBuffers(device, cmdPool, static_cast<uint32_t>(drawCmdBuffers.size()), drawCmdBuffers.data());
-}
-void MyVulkanBase::initWindow()
-{
-	glfwInit();
+/**********************文件加载*************************/
+void VtpPointRenderer::loadVTP(const std::string& filename) {
+    auto reader = vtkSmartPointer<vtkXMLPolyDataReader>::New();
+    if (!reader->CanReadFile(filename.c_str())) {
+        throw std::runtime_error("Cannot read VTP file: " + filename);
+    }
+    reader->SetFileName(filename.c_str());
+    reader->Update();
 
-	glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
-	glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
+    vtkPolyData* polyData = reader->GetOutput();
+    vtkPoints* points = polyData->GetPoints();
 
-	window = glfwCreateWindow(width, height, "Vulkan", nullptr, nullptr);
-}
-void MyVulkanBase::createPipelineCache()
-{
-	VkPipelineCacheCreateInfo pipelineCacheCreateInfo{ .sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO };
-	VK_CHECK_RESULT(vkCreatePipelineCache(device, &pipelineCacheCreateInfo, nullptr, &pipelineCache));
-}
+    vertices.clear();
+    vertices.reserve(points->GetNumberOfPoints());
 
-void MyVulkanBase::prepare()
-{
-	createSurface();
-	createCommandPool();
-	createSwapChain();
-	createCommandBuffers();
-	createSynchronizationPrimitives();
-	setupDepthStencil();
-	setupRenderPass();
-	createPipelineCache();
-	setupFrameBuffer();
-}
+    for (vtkIdType i = 0; i < points->GetNumberOfPoints(); ++i) {
+        double pos[3];
+        points->GetPoint(i, pos);
 
-VkPipelineShaderStageCreateInfo MyVulkanBase::loadShader(std::string fileName, VkShaderStageFlagBits stage)
-{
-	VkPipelineShaderStageCreateInfo shaderStage{
-		.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-		.stage = stage,
-		.pName = "main"
-	};
-#if defined(VK_USE_PLATFORM_ANDROID_KHR)
-	shaderStage.module = vks::tools::loadShader(androidApp->activity->assetManager, fileName.c_str(), device);
-#else
-	shaderStage.module = vks::tools::loadShader(fileName.c_str(), device);
-#endif
-	assert(shaderStage.module != VK_NULL_HANDLE);
-	shaderModules.push_back(shaderStage.module);
-	return shaderStage;
-}
+        Vertex vertex;
+        vertex.pos = { (float)pos[0], (float)pos[1], (float)pos[2] };
+        vertex.color = { 1.0f, 0.0f, 0.0f }; // R, G, B
 
-void MyVulkanBase::nextFrame()
-{
-	auto tStart = std::chrono::high_resolution_clock::now();
-	render();
-	frameCounter++;
-	auto tEnd = std::chrono::high_resolution_clock::now();
-#if (defined(VK_USE_PLATFORM_IOS_MVK) || defined(VK_USE_PLATFORM_MACOS_MVK) || defined(VK_USE_PLATFORM_METAL_EXT)) && !defined(VK_EXAMPLE_XCODE_GENERATED)
-	// SRS - Calculate tDiff as time between frames vs. rendering time for iOS/macOS displayLink-driven examples project
-	auto tDiff = std::chrono::duration<double, std::milli>(tEnd - tPrevEnd).count();
-#else
-	auto tDiff = std::chrono::duration<double, std::milli>(tEnd - tStart).count();
-#endif
-	frameTimer = (float)tDiff / 1000.0f;
-	camera.update(frameTimer);
-	// Convert to clamped timer value
-	if (!paused)
-	{
-		timer += timerSpeed * frameTimer;
-		if (timer > 1.0)
-		{
-			timer -= 1.0f;
-		}
-	}
-	float fpsTimer = (float)(std::chrono::duration<double, std::milli>(tEnd - lastTimestamp).count());
-	if (fpsTimer > 1000.0f)
-	{
-		lastFPS = static_cast<uint32_t>((float)frameCounter * (1000.0f / fpsTimer));
-//#if defined(_WIN32)
-//		if (!settings.overlay) {
-//			std::string windowTitle = getWindowTitle();
-//			SetWindowText(window, windowTitle.c_str());
-//		}
-//#endif
-		frameCounter = 0;
-		lastTimestamp = tEnd;
-	}
-	tPrevEnd = tEnd;
-}
+        vertices.push_back(vertex);
 
-void MyVulkanBase::renderLoop()
-{
-	destWidth = width;
-	destHeight = height;
-	lastTimestamp = std::chrono::high_resolution_clock::now();
-	tPrevEnd = lastTimestamp;
-	MSG msg;
-	bool quitMessageReceived = false;
-	while (!quitMessageReceived) {
-		while (PeekMessage(&msg, NULL, 0, 0, PM_REMOVE)) {
-			TranslateMessage(&msg);
-			DispatchMessage(&msg);
-			if (msg.message == WM_QUIT) {
-				quitMessageReceived = true;
-				break;
-			}
-		}
-		if (prepared && !IsIconic(window)) {
-			nextFrame();
-		}
-	}
-	// Flush device to make sure all resources can be freed
-	if (device != VK_NULL_HANDLE) {
-		vkDeviceWaitIdle(device);
-	}
+        // 计算包围盒
+        minBounds.x = std::min(minBounds.x, vertex.pos.x);
+        minBounds.y = std::min(minBounds.y, vertex.pos.y);
+        minBounds.z = std::min(minBounds.z, vertex.pos.z);
+        maxBounds.x = std::max(maxBounds.x, vertex.pos.x);
+        maxBounds.y = std::max(maxBounds.y, vertex.pos.y);
+        maxBounds.z = std::max(maxBounds.z, vertex.pos.z);
+    }
+    // [DEBUG] 打印包围盒信息
+    std::cout << "[DEBUG] Point cloud bounding box: " << std::endl;
+    std::cout << "  Min: (" << minBounds.x << ", " << minBounds.y << ", " << minBounds.z << ")" << std::endl;
+    std::cout << "  Max: (" << maxBounds.x << ", " << maxBounds.y << ", " << maxBounds.z << ")" << std::endl;
+}
+std::vector<char> VtpPointRenderer::readFile(const std::string& filename) {
+    std::ifstream file(filename, std::ios::ate | std::ios::binary);
+
+    if (!file.is_open()) {
+        throw std::runtime_error("failed to open file!");
+    }
+
+    size_t fileSize = (size_t)file.tellg();
+    std::vector<char> buffer(fileSize);
+
+    file.seekg(0);
+    file.read(buffer.data(), fileSize);
+    file.close();
+
+    return buffer;
 }
 
 
+void VtpPointRenderer::renderLoop() {
+    while (!glfwWindowShouldClose(window)) {
+		glfwPollEvents();//glfw中有两种事件处理模式，一种是轮询polling、一种是等待waiting。一般用轮询，就每帧调用该函数来处理事件队列中的所有事件。
+        //没有windows消息循环好用??
+        //每一帧的处理，等价于进入函数nextframe
+        render();
+    }
+    vkDeviceWaitIdle(device);
+}
 
-//void MyVulkanBase::drawUI(const VkCommandBuffer commandBuffer)
-//{
-//	if (settings.overlay && ui.visible) {
-//		const VkViewport viewport{ .width = (float)width, .height = (float)height, .minDepth = 0.0f, .maxDepth = 1.0f};
-//		const VkRect2D scissor{ .extent = {.width = width, .height = height } };
-//		vkCmdSetViewport(commandBuffer, 0, 1, &viewport);
-//		vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
-//		ui.draw(commandBuffer, currentBuffer);
-//	}
+void VtpPointRenderer::render() {
+    //if (!prepared)
+    //{
+    //    return;
+    //}
+    prepareFrame();
+    updateUniformBuffers();
+    buildCommandBuffer();
+    submitFrame();
+	
+    
+    //drawFrame();
+}
+
+// Vulkan 初始化辅助函数
+void VtpPointRenderer::createInstance() {
+    VkApplicationInfo appInfo = {};
+    appInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+    appInfo.pApplicationName = "Hello Triangle";
+    appInfo.applicationVersion = VK_MAKE_VERSION(1, 0, 0);
+    appInfo.pEngineName = "No Engine";
+    appInfo.engineVersion = VK_MAKE_VERSION(1, 0, 0);
+    appInfo.apiVersion = VK_API_VERSION_1_0;
+
+    uint32_t glfwExtensionCount = 0;
+    const char** glfwExtensions;
+    glfwExtensions = glfwGetRequiredInstanceExtensions(&glfwExtensionCount);
+    
+    //需要启用的扩展列表
+	std::vector<const char*> extensions(glfwExtensions, glfwExtensions + glfwExtensionCount);
+	// 如果启用验证层，则添加调试扩展
+    if (enableValidationLayers) {
+		extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+    }
+    //std::cout << "Required extensions:\n";
+    //for (uint32_t i = 0; i < glfwExtensionCount; ++i) {
+    //    std::cout << "\t" << glfwExtensions[i] << "\n";
+    //}
+
+    VkInstanceCreateInfo createInfo = {};
+    createInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+    createInfo.pApplicationInfo = &appInfo;
+    createInfo.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
+    createInfo.ppEnabledExtensionNames = extensions.data();
+
+    // 验证层处理
+    if (enableValidationLayers) {
+        createInfo.enabledLayerCount = static_cast<uint32_t>(validationLayers.size());
+        createInfo.ppEnabledLayerNames = validationLayers.data();
+    }
+    else {
+        createInfo.enabledLayerCount = 0;
+    }
+
+
+    if (vkCreateInstance(&createInfo, nullptr, &instance) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create instance!");
+    }
+    std::cout << "Vulkan instance created successfully\n";
+}
+
+void VtpPointRenderer::createSurface() {
+    if (glfwCreateWindowSurface(instance, window, nullptr, &surface) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create window surface!");
+    }
+}
+
+void VtpPointRenderer::pickPhysicalDevice() {
+    uint32_t deviceCount = 0;
+    vkEnumeratePhysicalDevices(instance, &deviceCount, nullptr);
+
+    if (deviceCount == 0) {
+        throw std::runtime_error("failed to find GPUs with Vulkan support!");
+    }
+
+    std::vector<VkPhysicalDevice> devices(deviceCount);
+    vkEnumeratePhysicalDevices(instance, &deviceCount, devices.data());
+
+    for (const auto& device : devices) {
+        if (isDeviceSuitable(device)) {
+            physicalDevice = device;
+            break;
+        }
+    }
+
+    if (physicalDevice == VK_NULL_HANDLE) {
+        throw std::runtime_error("failed to find a suitable GPU!");
+    }
+}
+
+bool VtpPointRenderer::isDeviceSuitable(VkPhysicalDevice device) {
+    QueueFamilyIndices indices = findQueueFamilies(device);
+
+    bool extensionsSupported = checkDeviceExtensionSupport(device);
+
+    bool swapChainAdequate = false;
+    if (extensionsSupported) {
+        SwapChainSupportDetails swapChainSupport = querySwapChainSupport(device);
+        swapChainAdequate = !swapChainSupport.formats.empty() && !swapChainSupport.presentModes.empty();
+    }
+
+    return indices.isComplete() && extensionsSupported && swapChainAdequate;
+}
+
+
+QueueFamilyIndices VtpPointRenderer::findQueueFamilies(VkPhysicalDevice device) {
+    QueueFamilyIndices indices;
+
+    uint32_t queueFamilyCount = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(device, &queueFamilyCount, nullptr);
+
+    std::vector<VkQueueFamilyProperties> queueFamilies(queueFamilyCount);
+    vkGetPhysicalDeviceQueueFamilyProperties(device, &queueFamilyCount, queueFamilies.data());
+
+    int i = 0;
+    for (const auto& queueFamily : queueFamilies) {
+        if (queueFamily.queueFlags & VK_QUEUE_GRAPHICS_BIT) {
+            indices.graphicsFamily = i;
+        }
+
+        VkBool32 presentSupport = false;
+        vkGetPhysicalDeviceSurfaceSupportKHR(device, i, surface, &presentSupport);
+
+        if (presentSupport) {
+            indices.presentFamily = i;
+        }
+
+        if (indices.isComplete()) {
+            break;
+        }
+
+        i++;
+    }
+
+    return indices;
+}
+
+bool VtpPointRenderer::checkDeviceExtensionSupport(VkPhysicalDevice device) {
+    uint32_t extensionCount;
+    vkEnumerateDeviceExtensionProperties(device, nullptr, &extensionCount, nullptr);
+
+    std::vector<VkExtensionProperties> availableExtensions(extensionCount);
+    vkEnumerateDeviceExtensionProperties(device, nullptr, &extensionCount, availableExtensions.data());
+
+    std::set<std::string> requiredExtensions(deviceExtensions.begin(), deviceExtensions.end());
+
+    for (const auto& extension : availableExtensions) {
+        requiredExtensions.erase(extension.extensionName);
+    }
+
+    return requiredExtensions.empty();
+}
+SwapChainSupportDetails VtpPointRenderer::querySwapChainSupport(VkPhysicalDevice device) {
+    SwapChainSupportDetails details;
+
+    vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device, surface, &details.capabilities);
+
+    uint32_t formatCount;
+    vkGetPhysicalDeviceSurfaceFormatsKHR(device, surface, &formatCount, nullptr);
+
+    if (formatCount != 0) {
+        details.formats.resize(formatCount);
+        vkGetPhysicalDeviceSurfaceFormatsKHR(device, surface, &formatCount, details.formats.data());
+    }
+
+    uint32_t presentModeCount;
+    vkGetPhysicalDeviceSurfacePresentModesKHR(device, surface, &presentModeCount, nullptr);
+
+    if (presentModeCount != 0) {
+        details.presentModes.resize(presentModeCount);
+        vkGetPhysicalDeviceSurfacePresentModesKHR(device, surface, &presentModeCount, details.presentModes.data());
+    }
+
+    return details;
+}
+
+void VtpPointRenderer::createLogicalDevice() {
+    QueueFamilyIndices indices = findQueueFamilies(physicalDevice);
+
+    std::vector<VkDeviceQueueCreateInfo> queueCreateInfos;
+    std::set<uint32_t> uniqueQueueFamilies = { indices.graphicsFamily, indices.presentFamily };
+
+    float queuePriority = 1.0f;
+    for (uint32_t queueFamily : uniqueQueueFamilies) {
+        VkDeviceQueueCreateInfo queueCreateInfo = {};
+        queueCreateInfo.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
+        queueCreateInfo.queueFamilyIndex = queueFamily;
+        queueCreateInfo.queueCount = 1;
+        queueCreateInfo.pQueuePriorities = &queuePriority;
+        queueCreateInfos.push_back(queueCreateInfo);
+    }
+
+    VkPhysicalDeviceFeatures deviceFeatures{};
+    deviceFeatures.fillModeNonSolid = VK_TRUE;  // 启用非填充模式支持
+
+    VkDeviceCreateInfo createInfo = {};
+    createInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+    createInfo.queueCreateInfoCount = static_cast<uint32_t>(queueCreateInfos.size());
+    createInfo.pQueueCreateInfos = queueCreateInfos.data();
+    createInfo.pEnabledFeatures = &deviceFeatures;
+    createInfo.enabledExtensionCount = static_cast<uint32_t>(deviceExtensions.size());
+    createInfo.ppEnabledExtensionNames = deviceExtensions.data();
+    createInfo.enabledLayerCount = 0;
+
+    if (enableValidationLayers) {
+        createInfo.enabledLayerCount = static_cast<uint32_t>(validationLayers.size());
+        createInfo.ppEnabledLayerNames = validationLayers.data();
+    }
+    else {
+        createInfo.enabledLayerCount = 0;
+    }
+
+    if (vkCreateDevice(physicalDevice, &createInfo, nullptr, &device) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create logical device!");
+    }
+
+    vkGetDeviceQueue(device, indices.graphicsFamily, 0, &graphicsQueue);//获取队列句柄
+    vkGetDeviceQueue(device, indices.presentFamily, 0, &presentQueue);
+}
+
+void VtpPointRenderer::createSwapChain() {
+    //先查询物理设备是否支持交换链
+    SwapChainSupportDetails swapChainSupport = querySwapChainSupport(physicalDevice);
+
+    //查询支持的交换链细节
+    VkSurfaceFormatKHR surfaceFormat = chooseSwapSurfaceFormat(swapChainSupport.formats);
+    VkPresentModeKHR presentMode = chooseSwapPresentMode(swapChainSupport.presentModes);
+    VkExtent2D extent = chooseSwapExtent(swapChainSupport.capabilities);
+
+    //设置交换链中图像个数
+    uint32_t imageCount = swapChainSupport.capabilities.minImageCount + 1;
+    if (swapChainSupport.capabilities.maxImageCount > 0 && imageCount > swapChainSupport.capabilities.maxImageCount) {
+        imageCount = swapChainSupport.capabilities.maxImageCount;
+    }
+
+    VkSwapchainCreateInfoKHR createInfo = {};
+    createInfo.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
+    createInfo.surface = surface;
+    createInfo.minImageCount = imageCount;
+    createInfo.imageFormat = surfaceFormat.format;
+    createInfo.imageColorSpace = surfaceFormat.colorSpace;
+    createInfo.imageExtent = extent;
+    createInfo.imageArrayLayers = 1;
+    createInfo.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+
+    QueueFamilyIndices indices = findQueueFamilies(physicalDevice);
+    uint32_t queueFamilyIndices[] = { indices.graphicsFamily, indices.presentFamily };
+
+    //如果图像绘制队列和提交队列族不一样，得设置两者之间数据格式
+    if (indices.graphicsFamily != indices.presentFamily) {
+        createInfo.imageSharingMode = VK_SHARING_MODE_CONCURRENT;
+        createInfo.queueFamilyIndexCount = 2;
+        createInfo.pQueueFamilyIndices = queueFamilyIndices;
+    }
+    else {
+        createInfo.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        createInfo.queueFamilyIndexCount = 0;
+        createInfo.pQueueFamilyIndices = nullptr;
+    }
+
+    createInfo.preTransform = swapChainSupport.capabilities.currentTransform;
+    createInfo.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+    createInfo.presentMode = presentMode;
+    createInfo.clipped = VK_TRUE;
+    createInfo.oldSwapchain = VK_NULL_HANDLE;
+
+    if (vkCreateSwapchainKHR(device, &createInfo, nullptr, &swapChain) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create swap chain!");
+    }
+
+    vkGetSwapchainImagesKHR(device, swapChain, &imageCount, nullptr);
+    swapChainImages.resize(imageCount);//获取image句柄
+    vkGetSwapchainImagesKHR(device, swapChain, &imageCount, swapChainImages.data());
+
+    swapChainImageFormat = surfaceFormat.format;
+    swapChainExtent = extent;
+}
+
+VkSurfaceFormatKHR VtpPointRenderer::chooseSwapSurfaceFormat(const std::vector<VkSurfaceFormatKHR>& availableFormats) {
+    for (const auto& availableFormat : availableFormats) {
+        if (availableFormat.format == VK_FORMAT_B8G8R8A8_SRGB && availableFormat.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+            return availableFormat;
+        }
+    }
+
+    return availableFormats[0];
+}
+
+VkPresentModeKHR VtpPointRenderer::chooseSwapPresentMode(const std::vector<VkPresentModeKHR>& availablePresentModes) {
+    for (const auto& availablePresentMode : availablePresentModes) {
+        if (availablePresentMode == VK_PRESENT_MODE_MAILBOX_KHR) {
+            return availablePresentMode;
+        }
+    }
+
+    return VK_PRESENT_MODE_FIFO_KHR;
+}
+
+VkExtent2D VtpPointRenderer::chooseSwapExtent(const VkSurfaceCapabilitiesKHR& capabilities) {
+    if (capabilities.currentExtent.width != std::numeric_limits<uint32_t>::max()) {
+        return capabilities.currentExtent;
+    }
+    else {
+        int width, height;
+        glfwGetFramebufferSize(window, &width, &height);
+
+        VkExtent2D actualExtent = {
+            static_cast<uint32_t>(width),
+            static_cast<uint32_t>(height)
+        };
+
+        actualExtent.width = std::clamp(actualExtent.width, capabilities.minImageExtent.width, capabilities.maxImageExtent.width);
+        actualExtent.height = std::clamp(actualExtent.height, capabilities.minImageExtent.height, capabilities.maxImageExtent.height);
+
+        return actualExtent;
+    }
+}
+
+void VtpPointRenderer::createImageViews() {
+    swapChainImageViews.resize(swapChainImages.size());
+
+    for (size_t i = 0; i < swapChainImages.size(); i++) {
+        VkImageViewCreateInfo createInfo = {};
+        createInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+        createInfo.image = swapChainImages[i];
+        createInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        createInfo.format = swapChainImageFormat;
+        createInfo.components.r = VK_COMPONENT_SWIZZLE_IDENTITY;
+        createInfo.components.g = VK_COMPONENT_SWIZZLE_IDENTITY;
+        createInfo.components.b = VK_COMPONENT_SWIZZLE_IDENTITY;
+        createInfo.components.a = VK_COMPONENT_SWIZZLE_IDENTITY;
+        createInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        createInfo.subresourceRange.baseMipLevel = 0;
+        createInfo.subresourceRange.levelCount = 1;
+        createInfo.subresourceRange.baseArrayLayer = 0;
+        createInfo.subresourceRange.layerCount = 1;
+
+        if (vkCreateImageView(device, &createInfo, nullptr, &swapChainImageViews[i]) != VK_SUCCESS) {
+            throw std::runtime_error("failed to create image views!");
+        }
+    }
+}
+
+void VtpPointRenderer::createRenderPass() {
+    VkAttachmentDescription colorAttachment{};
+    colorAttachment.format = swapChainImageFormat;
+    colorAttachment.samples = VK_SAMPLE_COUNT_1_BIT;
+    colorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    colorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    colorAttachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    colorAttachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    colorAttachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    colorAttachment.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+
+    VkAttachmentReference colorAttachmentRef{};
+    colorAttachmentRef.attachment = 0;
+    colorAttachmentRef.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+
+    VkSubpassDescription subpass{};
+    subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    subpass.colorAttachmentCount = 1;
+    subpass.pColorAttachments = &colorAttachmentRef;
+
+    VkSubpassDependency dependency{};
+    dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
+    dependency.dstSubpass = 0;
+    dependency.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    dependency.srcAccessMask = 0;
+    dependency.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+
+    VkRenderPassCreateInfo renderPassInfo{};
+    renderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+    renderPassInfo.attachmentCount = 1;
+    renderPassInfo.pAttachments = &colorAttachment;
+    renderPassInfo.subpassCount = 1;
+    renderPassInfo.pSubpasses = &subpass;
+    renderPassInfo.dependencyCount = 1;
+    renderPassInfo.pDependencies = &dependency;
+
+    if (vkCreateRenderPass(device, &renderPassInfo, nullptr, &renderPass) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create render pass!");
+    }
+}
+
+//void VtpPointRenderer::createDescriptorSetLayout() {
+//    VkDescriptorSetLayoutBinding uboLayoutBinding{};
+//    uboLayoutBinding.binding = 0;
+//    uboLayoutBinding.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+//    uboLayoutBinding.descriptorCount = 1;
+//    uboLayoutBinding.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+//    uboLayoutBinding.pImmutableSamplers = nullptr;
+//
+//    VkDescriptorSetLayoutCreateInfo layoutInfo{};
+//    layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+//    layoutInfo.bindingCount = 1;
+//    layoutInfo.pBindings = &uboLayoutBinding;
+//
+//    if (vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &descriptorSetLayout) != VK_SUCCESS) {
+//        throw std::runtime_error("failed to create descriptor set layout!");
+//    }
 //}
 
-void MyVulkanBase::prepareFrame(bool waitForFence)
-{
-	// Ensure command buffer execution has finished
-	if (waitForFence) {
-		VK_CHECK_RESULT(vkWaitForFences(device, 1, &waitFences[currentBuffer], VK_TRUE, UINT64_MAX));
-		VK_CHECK_RESULT(vkResetFences(device, 1, &waitFences[currentBuffer]));
-	}
-	// Acquire the next image from the swap chain
-	VkResult result = swapChain.acquireNextImage(presentCompleteSemaphores[currentBuffer], currentImageIndex);
-	// Recreate the swapchain if it's no longer compatible with the surface (OUT_OF_DATE)
-	// If no longer optimal (VK_SUBOPTIMAL_KHR), wait until submitFrame() in case number of swapchain images will change on resize
-	if ((result == VK_ERROR_OUT_OF_DATE_KHR) || (result == VK_SUBOPTIMAL_KHR)) {
-		if (result == VK_ERROR_OUT_OF_DATE_KHR) {
-			windowResize();
-		}
-		return;
-	}
-	else {
-		VK_CHECK_RESULT(result);
-	}
+void VtpPointRenderer::createGraphicsPipeline() {
+    auto vertShaderCode = readFile(SHADER_DIR + "vert.spv");
+    auto fragShaderCode = readFile(SHADER_DIR + "frag.spv");
+    VkShaderModule vertShaderModule = createShaderModule(vertShaderCode);
+    VkShaderModule fragShaderModule = createShaderModule(fragShaderCode);
+
+    VkPipelineShaderStageCreateInfo vertShaderStageInfo{};
+    vertShaderStageInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    vertShaderStageInfo.stage = VK_SHADER_STAGE_VERTEX_BIT;
+    vertShaderStageInfo.module = vertShaderModule;
+    vertShaderStageInfo.pName = "main";
+
+    VkPipelineShaderStageCreateInfo fragShaderStageInfo{};
+    fragShaderStageInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    fragShaderStageInfo.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+    fragShaderStageInfo.module = fragShaderModule;
+    fragShaderStageInfo.pName = "main";
+
+    VkPipelineShaderStageCreateInfo shaderStages[] = { vertShaderStageInfo, fragShaderStageInfo };
+
+    VkPipelineVertexInputStateCreateInfo vertexInputInfo{};
+    vertexInputInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+
+    auto bindingDescription = getBindingDescription();
+    auto attributeDescriptions = getAttributeDescriptions();
+
+    vertexInputInfo.vertexBindingDescriptionCount = 1;
+    vertexInputInfo.vertexAttributeDescriptionCount = static_cast<uint32_t>(attributeDescriptions.size());
+    vertexInputInfo.pVertexBindingDescriptions = &bindingDescription;
+    vertexInputInfo.pVertexAttributeDescriptions = attributeDescriptions.data();
+
+    VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
+    inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+    // =================================================================================================
+    // 修改点 5: 将拓扑设置为点列表
+    // =================================================================================================
+    inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_POINT_LIST;
+    inputAssembly.primitiveRestartEnable = VK_FALSE;
+
+    VkPipelineViewportStateCreateInfo viewportState{};
+    viewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+    viewportState.viewportCount = 1;
+    viewportState.scissorCount = 1;
+
+    VkPipelineRasterizationStateCreateInfo rasterizer{};
+    rasterizer.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+    rasterizer.depthClampEnable = VK_FALSE;
+    rasterizer.rasterizerDiscardEnable = VK_FALSE;
+    rasterizer.polygonMode = VK_POLYGON_MODE_POINT; // Use POINT mode for rasterizer
+    rasterizer.lineWidth = 1.0f;
+    // =================================================================================================
+    // 修改点 6: 对点来说背面剔除无意义
+    // =================================================================================================
+    rasterizer.cullMode = VK_CULL_MODE_NONE;
+    rasterizer.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+    rasterizer.depthBiasEnable = VK_FALSE;
+
+    VkPipelineMultisampleStateCreateInfo multisampling{};
+    multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+    multisampling.sampleShadingEnable = VK_FALSE;
+    multisampling.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+
+    VkPipelineColorBlendAttachmentState colorBlendAttachment{};
+    colorBlendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    colorBlendAttachment.blendEnable = VK_FALSE;
+
+    VkPipelineColorBlendStateCreateInfo colorBlending{};
+    colorBlending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+    colorBlending.logicOpEnable = VK_FALSE;
+    colorBlending.attachmentCount = 1;
+    colorBlending.pAttachments = &colorBlendAttachment;
+
+    std::vector<VkDynamicState> dynamicStates = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
+    VkPipelineDynamicStateCreateInfo dynamicState{};
+    dynamicState.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+    dynamicState.dynamicStateCount = static_cast<uint32_t>(dynamicStates.size());
+    dynamicState.pDynamicStates = dynamicStates.data();
+
+    VkPipelineLayoutCreateInfo pipelineLayoutInfo{};
+    pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    pipelineLayoutInfo.setLayoutCount = 1;
+    pipelineLayoutInfo.pSetLayouts = &descriptorSetLayout;
+
+    if (vkCreatePipelineLayout(device, &pipelineLayoutInfo, nullptr, &pipelineLayout) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create pipeline layout!");
+    }
+
+    VkGraphicsPipelineCreateInfo pipelineInfo{};
+    pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+    pipelineInfo.stageCount = 2;
+    pipelineInfo.pStages = shaderStages;
+    pipelineInfo.pVertexInputState = &vertexInputInfo;
+    pipelineInfo.pInputAssemblyState = &inputAssembly;
+    pipelineInfo.pViewportState = &viewportState;
+    pipelineInfo.pRasterizationState = &rasterizer;
+    pipelineInfo.pMultisampleState = &multisampling;
+    pipelineInfo.pColorBlendState = &colorBlending;
+    pipelineInfo.pDynamicState = &dynamicState;
+    pipelineInfo.layout = pipelineLayout;
+    pipelineInfo.renderPass = renderPass;
+    pipelineInfo.subpass = 0;
+
+    if (vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &graphicsPipeline) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create graphics pipeline!");
+    }
+
+    vkDestroyShaderModule(device, fragShaderModule, nullptr);
+    vkDestroyShaderModule(device, vertShaderModule, nullptr);
 }
 
-void MyVulkanBase::submitFrame(bool skipQueueSubmit)
+void VtpPointRenderer::createFramebuffers() {
+    swapChainFramebuffers.resize(swapChainImageViews.size());
+    for (size_t i = 0; i < swapChainImageViews.size(); i++) {
+        VkImageView attachments[] = { swapChainImageViews[i] };
+        VkFramebufferCreateInfo framebufferInfo{};
+        framebufferInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+        framebufferInfo.renderPass = renderPass;
+        framebufferInfo.attachmentCount = 1;
+        framebufferInfo.pAttachments = attachments;
+        framebufferInfo.width = swapChainExtent.width;
+        framebufferInfo.height = swapChainExtent.height;
+        framebufferInfo.layers = 1;
+
+        if (vkCreateFramebuffer(device, &framebufferInfo, nullptr, &swapChainFramebuffers[i]) != VK_SUCCESS) {
+            throw std::runtime_error("failed to create framebuffer!");
+        }
+    }
+}
+
+void VtpPointRenderer::createCommandPool() {
+    QueueFamilyIndices queueFamilyIndices = findQueueFamilies(physicalDevice);
+    VkCommandPoolCreateInfo poolInfo{};
+    poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+    poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+    poolInfo.queueFamilyIndex = queueFamilyIndices.graphicsFamily;
+
+    if (vkCreateCommandPool(device, &poolInfo, nullptr, &commandPool) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create command pool!");
+    }
+}
+
+void VtpPointRenderer::createBuffer(VkDeviceSize size, VkBufferUsageFlags usageFlags, VkMemoryPropertyFlags memoryPropertyFlags, VkBuffer& buffer, VkDeviceMemory& bufferMemory) {
+    VkBufferCreateInfo bufferInfo{};
+    bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    bufferInfo.size = size;
+    bufferInfo.usage = usageFlags;
+    bufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+
+    if (vkCreateBuffer(device, &bufferInfo, nullptr, &buffer) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create buffer!");
+    }
+
+    VkMemoryRequirements memRequirements;
+    vkGetBufferMemoryRequirements(device, buffer, &memRequirements);
+
+    VkMemoryAllocateInfo allocInfo{};
+    allocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    allocInfo.allocationSize = memRequirements.size;
+    allocInfo.memoryTypeIndex = getMemoryType(memRequirements.memoryTypeBits, memoryPropertyFlags);
+
+    if (vkAllocateMemory(device, &allocInfo, nullptr, &bufferMemory) != VK_SUCCESS) {
+        throw std::runtime_error("failed to allocate buffer memory!");
+    }
+
+    vkBindBufferMemory(device, buffer, bufferMemory, 0);
+}
+VkResult VtpPointRenderer::createBuffer(VkBufferUsageFlags usageFlags, VkMemoryPropertyFlags memoryPropertyFlags, vks::Buffer* buffer, VkDeviceSize size, void* data){
+    buffer->device = device;
+    
+    //创建句柄
+    VkBufferCreateInfo bufferInfo{};
+    bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    bufferInfo.size = size;
+    bufferInfo.usage = usageFlags;
+    bufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+
+    if (vkCreateBuffer(device, &bufferInfo, nullptr, &buffer->buffer) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create buffer!");
+    }
+
+    VkMemoryRequirements memRequirements;
+    vkGetBufferMemoryRequirements(device, buffer->buffer, &memRequirements);
+
+    VkMemoryAllocateInfo allocInfo{};
+    allocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    allocInfo.allocationSize = memRequirements.size;
+    allocInfo.memoryTypeIndex = getMemoryType(memRequirements.memoryTypeBits, memoryPropertyFlags);
+    VkMemoryAllocateFlagsInfoKHR allocFlagsInfo{};
+    if (usageFlags & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) {
+        allocFlagsInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO_KHR;
+        allocFlagsInfo.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT_KHR;
+        allocInfo.pNext = &allocFlagsInfo;
+    }
+    if (vkAllocateMemory(device, &allocInfo, nullptr, &buffer->memory) != VK_SUCCESS) {
+        throw std::runtime_error("failed to allocate buffer memory!");
+    }
+
+    buffer->alignment = memRequirements.alignment;
+    buffer->size = size;
+    buffer->usageFlags = usageFlags;
+    buffer->memoryPropertyFlags = memoryPropertyFlags;
+
+    // If a pointer to the buffer data has been passed, map the buffer and copy over the data
+    if (data != nullptr)
+    {
+        if (buffer->map() != VK_SUCCESS) {
+			throw std::runtime_error("failed to map buffer memory!");
+        }
+        memcpy(buffer->mapped, data, size);
+        if ((memoryPropertyFlags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) == 0)
+            buffer->flush();
+
+        buffer->unmap();
+    }
+    //vkBindBufferMemory(device, buffer->buffer, bufferMemory, 0);
+        // Initialize a default descriptor that covers the whole buffer size
+    buffer->setupDescriptor();
+
+    // Attach the memory to the buffer object
+    return buffer->bind();
+}
+void VtpPointRenderer::createVertexBuffer() {
+    VkDeviceSize bufferSize = sizeof(vertices[0]) * vertices.size();
+    if (bufferSize == 0) {
+        std::cout << "Warning: No vertices to create buffer for." << std::endl;
+        vertexBuffer = VK_NULL_HANDLE;
+        return;
+    }
+
+    // 1. 创建CPU可见的Staging Buffer
+    VkBuffer stagingBuffer;
+    VkDeviceMemory stagingBufferMemory;
+    createBuffer(bufferSize,
+        VK_BUFFER_USAGE_TRANSFER_SRC_BIT, // 用作传输源
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+        stagingBuffer, stagingBufferMemory);
+
+    // 2. 映射内存并用memcpy拷贝顶点数据到Staging Buffer
+    void* data;
+    vkMapMemory(device, stagingBufferMemory, 0, bufferSize, 0, &data);
+    memcpy(data, vertices.data(), (size_t)bufferSize);
+    vkUnmapMemory(device, stagingBufferMemory);
+
+    // 3. 创建GPU本地的最终Vertex Buffer
+    createBuffer(bufferSize,
+        VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, // 用作传输目标和顶点缓冲
+        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, // 分配在高性能显存中
+        vertexBuffer, vertexBufferMemory);
+
+    // 4. 调用copyBuffer辅助函数，将数据从Staging Buffer拷贝到最终的Vertex Buffer
+    copyBuffer(stagingBuffer, vertexBuffer, bufferSize);
+
+    // 5. 销毁临时的Staging Buffer
+    vkDestroyBuffer(device, stagingBuffer, nullptr);
+    vkFreeMemory(device, stagingBufferMemory, nullptr);
+}
+void VtpPointRenderer::copyBuffer(VkBuffer srcBuffer, VkBuffer dstBuffer, VkDeviceSize size) {
+    // 1. 分配一个一次性的命令缓冲区
+    VkCommandBufferAllocateInfo allocInfo{};
+    allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+    allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    allocInfo.commandPool = commandPool; // 使用你已创建的命令池
+    allocInfo.commandBufferCount = 1;
+
+    VkCommandBuffer commandBuffer;
+    vkAllocateCommandBuffers(device, &allocInfo, &commandBuffer);
+
+    // 2. 开始录制
+    VkCommandBufferBeginInfo beginInfo{};
+    beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    // 告诉Vulkan我们只会使用这个命令缓冲一次，驱动可以进行优化
+    beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+
+    vkBeginCommandBuffer(commandBuffer, &beginInfo);
+
+    // 3. 录制拷贝命令
+    VkBufferCopy copyRegion{};
+    copyRegion.srcOffset = 0; // 从源缓冲区的开头开始拷贝
+    copyRegion.dstOffset = 0; // 拷贝到目标缓冲区的开头
+    copyRegion.size = size;
+    vkCmdCopyBuffer(commandBuffer, srcBuffer, dstBuffer, 1, &copyRegion);
+
+    // 4. 结束录制
+    vkEndCommandBuffer(commandBuffer);
+
+    // 5. 提交到图形队列执行
+    VkSubmitInfo submitInfo{};
+    submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+    submitInfo.commandBufferCount = 1;
+    submitInfo.pCommandBuffers = &commandBuffer;
+
+    // 提交并等待操作完成
+    vkQueueSubmit(graphicsQueue, 1, &submitInfo, VK_NULL_HANDLE);
+
+    // 6. 等待队列空闲，确保拷贝已完成
+    // 这是最简单的方式，更复杂的多线程引擎会使用Fence
+    vkQueueWaitIdle(graphicsQueue);
+
+    // 7. 释放一次性的命令缓冲区
+    vkFreeCommandBuffers(device, commandPool, 1, &commandBuffer);
+}
+void VtpPointRenderer::createUniformBuffers() {
+    //VkDeviceSize bufferSize = sizeof(UniformBufferObject);
+    for (auto& buffer : uniformBuffers) {
+        // Scene matrices uniform buffer
+        VkResult result=createBuffer(VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, &buffer, sizeof(UniformData));
+        if (result != VK_SUCCESS) {
+			throw std::runtime_error("failed to create uniform buffer!");
+        }
+        result=buffer.map();
+        if (result != VK_SUCCESS) {
+            throw std::runtime_error("failed to create uniform buffer!");
+        }
+    }
+    //createBuffer(bufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, uniformBuffer, uniformBufferMemory);
+    //vkMapMemory(device, uniformBufferMemory, 0, bufferSize, 0, &uniformBufferMapped);
+}
+
+//void VtpPointRenderer::createDescriptorPool() {//重点，size大小是运行期间最多可能同时存在多少个描述符集
+    //VkDescriptorPoolSize poolSize{};
+    //poolSize.type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    //poolSize.descriptorCount = maxConcurrentFrames;
+
+    //VkDescriptorPoolCreateInfo poolInfo{};
+    //poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+    //poolInfo.poolSizeCount = 1;
+    //poolInfo.pPoolSizes = &poolSize;
+    //poolInfo.maxSets = maxConcurrentFrames;
+
+    //if (vkCreateDescriptorPool(device, &poolInfo, nullptr, &descriptorPool) != VK_SUCCESS) {
+    //    throw std::runtime_error("failed to create descriptor pool!");
+    //}
+//}
+void VtpPointRenderer::setupDescriptors() {
+    //pool
+    VkDescriptorPoolSize poolSize{};
+    poolSize.type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    poolSize.descriptorCount = maxConcurrentFrames;
+
+    VkDescriptorPoolCreateInfo poolInfo{};
+    poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+    poolInfo.poolSizeCount = 1;
+    poolInfo.pPoolSizes = &poolSize;
+    poolInfo.maxSets = maxConcurrentFrames;
+
+    if (vkCreateDescriptorPool(device, &poolInfo, nullptr, &descriptorPool) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create descriptor pool!");
+    }
+
+    //layout
+    VkDescriptorSetLayoutBinding uboLayoutBinding{};
+    uboLayoutBinding.binding = 0;
+    uboLayoutBinding.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    uboLayoutBinding.descriptorCount = 1;
+    uboLayoutBinding.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+    uboLayoutBinding.pImmutableSamplers = nullptr;
+
+    VkDescriptorSetLayoutCreateInfo layoutInfo{};
+    layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    layoutInfo.bindingCount = 1;
+    layoutInfo.pBindings = &uboLayoutBinding;
+
+    if (vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &descriptorSetLayout) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create descriptor set layout!");
+    }
+
+    //每帧一个set
+    for (auto i = 0; i < uniformBuffers.size(); i++) {
+        VkDescriptorSetAllocateInfo allocInfo{};
+        allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+        allocInfo.descriptorPool = descriptorPool;
+        allocInfo.descriptorSetCount = 1;
+        allocInfo.pSetLayouts = &descriptorSetLayout;
+        if (vkAllocateDescriptorSets(device, &allocInfo, &descriptorSets[i]) != VK_SUCCESS) {
+            throw std::runtime_error("failed to allocate descriptor sets!");
+        }
+
+        VkWriteDescriptorSet descriptorWrite{};
+        descriptorWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        descriptorWrite.dstSet = descriptorSets[i];
+        descriptorWrite.dstBinding = 0;
+        descriptorWrite.dstArrayElement = 0;
+        descriptorWrite.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        descriptorWrite.descriptorCount = 1;
+        descriptorWrite.pBufferInfo = &uniformBuffers[i].descriptor;
+
+        vkUpdateDescriptorSets(device, 1, &descriptorWrite, 0, nullptr);
+
+    }
+}
+//void VtpPointRenderer::createDescriptorSet() {
+//    VkDescriptorSetAllocateInfo allocInfo{};
+//    allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+//    allocInfo.descriptorPool = descriptorPool;
+//    allocInfo.descriptorSetCount = 1;
+//    allocInfo.pSetLayouts = &descriptorSetLayout;
+//
+//    if (vkAllocateDescriptorSets(device, &allocInfo, &descriptorSet) != VK_SUCCESS) {
+//        throw std::runtime_error("failed to allocate descriptor sets!");
+//    }
+//
+//    VkDescriptorBufferInfo bufferInfo{};
+//    bufferInfo.buffer = uniformBuffer;
+//    bufferInfo.offset = 0;
+//    bufferInfo.range = sizeof(UniformBufferObject);
+//
+//    VkWriteDescriptorSet descriptorWrite{};
+//    descriptorWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+//    descriptorWrite.dstSet = descriptorSet;
+//    descriptorWrite.dstBinding = 0;
+//    descriptorWrite.dstArrayElement = 0;
+//    descriptorWrite.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+//    descriptorWrite.descriptorCount = 1;
+//    descriptorWrite.pBufferInfo = &bufferInfo;
+//
+//    vkUpdateDescriptorSets(device, 1, &descriptorWrite, 0, nullptr);
+//}
+
+
+VkVertexInputBindingDescription VtpPointRenderer::getBindingDescription() {
+    VkVertexInputBindingDescription bindingDescription{};
+    bindingDescription.binding = 0;
+    bindingDescription.stride = sizeof(Vertex);
+    bindingDescription.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
+    return bindingDescription;
+}
+
+std::array<VkVertexInputAttributeDescription, 2>  VtpPointRenderer::getAttributeDescriptions() {
+    std::array<VkVertexInputAttributeDescription, 2> attributeDescriptions{};
+    // Position attribute
+    attributeDescriptions[0].binding = 0;
+    attributeDescriptions[0].location = 0; // Corresponds to layout(location=0) in vertex shader
+    attributeDescriptions[0].format = VK_FORMAT_R32G32B32_SFLOAT;
+    attributeDescriptions[0].offset = offsetof(Vertex, pos);
+    // Color attribute
+    attributeDescriptions[1].binding = 0;
+    attributeDescriptions[1].location = 1; // Corresponds to layout(location=1) in vertex shader
+    attributeDescriptions[1].format = VK_FORMAT_R32G32B32_SFLOAT;
+    attributeDescriptions[1].offset = offsetof(Vertex, color);
+    return attributeDescriptions;
+}
+
+void VtpPointRenderer::recordCommandBuffer(VkCommandBuffer commandBuffer, uint32_t imageIndex) {
+    VkCommandBufferBeginInfo beginInfo{};
+    beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+
+    if (vkBeginCommandBuffer(commandBuffer, &beginInfo) != VK_SUCCESS) {
+        throw std::runtime_error("failed to begin recording command buffer!");
+    }
+
+    VkRenderPassBeginInfo renderPassInfo{};
+    renderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+    renderPassInfo.renderPass = renderPass;
+    renderPassInfo.framebuffer = swapChainFramebuffers[imageIndex];
+    renderPassInfo.renderArea.offset = { 0, 0 };
+    renderPassInfo.renderArea.extent = swapChainExtent;
+
+    VkClearValue clearColor = { {{1.0f, 1.0f, 1.0f, 1.0f}} };//白色
+    renderPassInfo.clearValueCount = 1;
+    renderPassInfo.pClearValues = &clearColor;
+
+    vkCmdBeginRenderPass(commandBuffer, &renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
+    vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, graphicsPipeline);
+
+    VkViewport viewport{};
+    viewport.x = 0.0f;
+    viewport.y = 0.0f;
+    viewport.width = (float)swapChainExtent.width;
+    viewport.height = (float)swapChainExtent.height;
+    viewport.minDepth = 0.0f;
+    viewport.maxDepth = 1.0f;
+    vkCmdSetViewport(commandBuffer, 0, 1, &viewport);
+
+    VkRect2D scissor{};
+    scissor.offset = { 0, 0 };
+    scissor.extent = swapChainExtent;
+    vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
+
+    if (vertexBuffer != VK_NULL_HANDLE) {
+        VkBuffer vertexBuffers[] = { vertexBuffer };
+        VkDeviceSize offsets[] = { 0 };
+        vkCmdBindVertexBuffers(commandBuffer, 0, 1, vertexBuffers, offsets);
+        vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1, &descriptorSets[currentBuffer], 0, nullptr);
+        vkCmdDraw(commandBuffer, static_cast<uint32_t>(vertices.size()), 1, 0, 0);
+    }
+
+    vkCmdEndRenderPass(commandBuffer);
+
+    if (vkEndCommandBuffer(commandBuffer) != VK_SUCCESS) {
+        throw std::runtime_error("failed to record command buffer!");
+    }
+}
+void VtpPointRenderer::buildCommandBuffer() {
+    VkCommandBuffer cmdBuffer = commandBuffers[currentBuffer];
+	VkCommandBufferBeginInfo cmdBufInfo{
+      .sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+    };
+
+    VkClearValue clearValues[2]{};
+    clearValues[0].color = { { 0.0f, 0.0f, 0.2f, 0.0f } };
+    clearValues[1].depthStencil = { 1.0f, 0 };
+
+    VkRenderPassBeginInfo renderPassBeginInfo{};
+    renderPassBeginInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+    renderPassBeginInfo.renderPass = renderPass;
+    renderPassBeginInfo.renderArea.extent.width = width;
+    renderPassBeginInfo.renderArea.extent.height = height;
+    renderPassBeginInfo.clearValueCount = 2;
+    renderPassBeginInfo.pClearValues = clearValues;
+    renderPassBeginInfo.framebuffer = swapChainFramebuffers[currentImageIndex];
+
+	VkResult result= vkBeginCommandBuffer(cmdBuffer, &cmdBufInfo);
+    if (result != VK_SUCCESS) {
+        throw std::runtime_error("failed to begin command buffer ");
+    }
+
+	vkCmdBeginRenderPass(cmdBuffer, &renderPassBeginInfo, VK_SUBPASS_CONTENTS_INLINE);
+    VkViewport viewport{
+        .width = static_cast<float>(width),
+        .height = static_cast<float>(height),
+        .minDepth = 0.0f,
+        .maxDepth = 1.0f,
+    };
+	vkCmdSetViewport(cmdBuffer, 0, 1, &viewport);
+
+    VkRect2D scissor{};
+	scissor.extent.width = width;
+    scissor.extent.height = height;
+	scissor.offset.x = 0;
+    scissor.offset.y = 0;
+	vkCmdSetScissor(cmdBuffer, 0, 1, &scissor);
+    
+	vkCmdBindDescriptorSets(cmdBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1, &descriptorSets[currentBuffer], 0, nullptr);//???
+    vkCmdBindPipeline(cmdBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, graphicsPipeline);
+	
+    VkDeviceSize offsets[1] = { 0 };
+    vkCmdBindVertexBuffers(cmdBuffer, 0, 1, &vertexBuffer, offsets);
+    //??考虑index
+    // vkCmdDraw用于非索引绘制、顺序访问顶点、不支持顶点复用
+	// vkCmdDrawIndexed索引绘制，通过索引缓冲区访问顶点，支持顶点复用，需要用顶点缓冲区+索引缓冲区
+    //vkCmdDrawIndexed(cmdBuffer, models.rock.indices.count, INSTANCE_COUNT, 0, 0, 0);
+    vkCmdDraw(cmdBuffer, static_cast<uint32_t>(vertices.size()), 1, 0, 0);
+    vkCmdEndRenderPass(cmdBuffer);
+	result = vkEndCommandBuffer(cmdBuffer);
+    if (result != VK_SUCCESS) {
+		throw std::runtime_error("failed to end command buffer ");
+    }
+}
+//void VtpPointRenderer::updateUniformBuffer() {
+//    static auto startTime = std::chrono::high_resolution_clock::now();
+//    auto currentTime = std::chrono::high_resolution_clock::now();
+//    float time = std::chrono::duration<float, std::chrono::seconds::period>(currentTime - startTime).count();
+//
+//    UniformBufferObject ubo{};
+//    //ubo.model = glm::rotate(glm::mat4(1.0f), time * glm::radians(45.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+//    //ubo.view = glm::lookAt(glm::vec3(2.0f, 2.0f, 2.0f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+//    //ubo.proj = glm::perspective(glm::radians(45.0f), swapChainExtent.width / (float)swapChainExtent.height, 0.1f, 10.0f);
+//    // 1. 视图矩阵 (View Matrix) -> 定义相机位置和朝向
+//    ubo.model = glm::mat4(1.0f); // 模型矩阵设为单位矩阵，表示不进行任何变换
+//    // 1. 视图矩阵 (View Matrix)
+//    // 将相机沿着Y轴负方向拉远到-25的位置，确保能俯瞰整个[-9, 9]的立方体。
+//    ubo.view = glm::lookAt(
+//        glm::vec3(0.0f, -25.0f, 0.0f), // 相机位置 (安全距离)
+//        glm::vec3(0.0f, 0.0f, 0.0f),   // 目标点 (立方体中心)
+//        glm::vec3(0.0f, 0.0f, 1.0f)    // “上”方向
+//    );
+//
+//    // 2. 投影矩阵 (Projection Matrix)
+//    // 将最远可视距离增加到100.0，确保相机能看到25个单位外的物体。
+//    ubo.proj = glm::perspective(
+//        glm::radians(45.0f),
+//        swapChainExtent.width / (float)swapChainExtent.height,
+//        0.1f,
+//        100.0f // 增加远裁剪面距离
+//    );
+//    ubo.proj[1][1] *= -1; // GLM uses OpenGL NDC, Vulkan is Y-inverted
+//
+//    memcpy(uniformBufferMapped, &ubo, sizeof(ubo));
+//}
+
+
+void VtpPointRenderer::updateUniformBuffers()
 {
-	if (!skipQueueSubmit) {
-		const VkPipelineStageFlags waitPipelineStage{ VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT };
-		VkSubmitInfo submitInfo{
-			.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+    uniformData.projection = camera.matrices.perspective;
+    uniformData.view = camera.matrices.view;
+    // Animate asteroids
+    //if (!paused) {
+    //    uniformData.locSpeed += frameTimer * 0.35f;
+    //    uniformData.globSpeed += frameTimer * 0.01f;
+    //}
+    memcpy(uniformBuffers[currentBuffer].mapped, &uniformData, sizeof(uniformData));
+}
+//void VtpPointRenderer::drawFrame() {
+//    vkWaitForFences(device, 1, &waitFences, VK_TRUE, UINT64_MAX);
+//    vkResetFences(device, 1, &waitFences);
+//
+//    uint32_t imageIndex;
+//    vkAcquireNextImageKHR(device, swapChain, UINT64_MAX, presentCompleteSemaphores, VK_NULL_HANDLE, &imageIndex);
+//
+//    updateUniformBuffer(); // Update matrix data
+//
+//    vkResetCommandBuffer(commandBuffer, 0);
+//    recordCommandBuffer(commandBuffer, imageIndex);
+//
+//    VkSubmitInfo submitInfo{};
+//    submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+//
+//    VkSemaphore waitSemaphores[] = { presentCompleteSemaphores };
+//    VkPipelineStageFlags waitStages[] = { VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT };
+//    submitInfo.waitSemaphoreCount = 1;
+//    submitInfo.pWaitSemaphores = waitSemaphores;
+//    submitInfo.pWaitDstStageMask = waitStages;
+//    submitInfo.commandBufferCount = 1;
+//    submitInfo.pCommandBuffers = &commandBuffer;
+//
+//    VkSemaphore signalSemaphores[] = { renderCompleteSemaphores };
+//    submitInfo.signalSemaphoreCount = 1;
+//    submitInfo.pSignalSemaphores = signalSemaphores;
+//
+//    if (vkQueueSubmit(graphicsQueue, 1, &submitInfo, waitFences) != VK_SUCCESS) {
+//        throw std::runtime_error("failed to submit draw command buffer!");
+//    }
+//
+//    VkPresentInfoKHR presentInfo{};
+//    presentInfo.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+//    presentInfo.waitSemaphoreCount = 1;
+//    presentInfo.pWaitSemaphores = signalSemaphores;
+//
+//    VkSwapchainKHR swapChains[] = { swapChain };
+//    presentInfo.swapchainCount = 1;
+//    presentInfo.pSwapchains = swapChains;
+//    presentInfo.pImageIndices = &imageIndex;
+//
+//    vkQueuePresentKHR(presentQueue, &presentInfo);
+//}
+
+
+// Get the index of a memory type that has all the requested property bits set
+// Assume all other necessary helper functions from a standard Vulkan setup are present
+uint32_t VtpPointRenderer::getMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties) {
+    //VkPhysicalDeviceMemoryProperties memProperties;
+    //vkGetPhysicalDeviceMemoryProperties(physicalDevice, &memProperties);
+
+    for (uint32_t i = 0; i < memoryProperties.memoryTypeCount; i++) {
+        if ((typeFilter & (1 << i)) &&
+            (memoryProperties.memoryTypes[i].propertyFlags & properties) == properties) {
+            return i;
+        }
+    }
+    throw std::runtime_error("failed to find suitable memory type!");
+}
+void VtpPointRenderer::createCommandBuffers() {// GPU 指令的 “载体”，后续所有渲染命令（如绘制、绑定管线）都需录制到其中。
+    VkCommandBufferAllocateInfo allocInfo{
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+        .commandPool = commandPool,// 从哪个命令池分配
+        .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,// 主级命令缓冲区（可直接提交执行），次级命令缓冲区（SECONDARY）只能被主级调用（用于复用命令序列）。
+        .commandBufferCount = static_cast<uint32_t>(commandBuffers.size()),// 分配1个命令缓冲区
+    };
+
+    if (vkAllocateCommandBuffers(device, &allocInfo, commandBuffers.data())!= VK_SUCCESS) {
+        throw std::runtime_error("failed to allocate command buffers!");
+    }
+}
+void VtpPointRenderer::destroyCommandBuffers() {
+	vkFreeCommandBuffers(device, commandPool, static_cast<uint32_t>(commandBuffers.size()), commandBuffers.data());
+}
+
+void VtpPointRenderer::createSyncObjects() {
+    // Wait fences to sync command buffer access
+    VkFenceCreateInfo fenceCreateInfo{ .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, .flags = VK_FENCE_CREATE_SIGNALED_BIT };
+    for (auto& fence : waitFences) {
+        if (vkCreateFence(device, &fenceCreateInfo, nullptr, &fence) != VK_SUCCESS) {
+            throw std::runtime_error("failed to create synchronization objects for a frame!");
+        }
+    }
+    // Used to ensure that image presentation is complete before starting to submit again
+    for (auto& semaphore : presentCompleteSemaphores) {//???这里数量要不要和imagesize一样？？
+        VkSemaphoreCreateInfo semaphoreCI{ .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
+        if (vkCreateSemaphore(device, &semaphoreCI, nullptr, &semaphore) != VK_SUCCESS) {
+            throw std::runtime_error("failed to create synchronization objects for a frame!");
+        }
+    }
+    // Semaphore used to ensure that all commands submitted have been finished before submitting the image to the queue
+    renderCompleteSemaphores.resize(swapChainImages.size());
+    for (auto& semaphore : renderCompleteSemaphores) {
+        VkSemaphoreCreateInfo semaphoreCI{ .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
+        if (vkCreateSemaphore(device, &semaphoreCI, nullptr, &semaphore) != VK_SUCCESS) {
+            throw std::runtime_error("failed to create synchronization objects for a frame!");
+        }
+    }
+
+}
+
+VkShaderModule VtpPointRenderer::createShaderModule(const std::vector<char>& code) {
+    VkShaderModuleCreateInfo createInfo = {};
+    createInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+    createInfo.codeSize = code.size();
+    createInfo.pCode = reinterpret_cast<const uint32_t*>(code.data());
+
+    VkShaderModule shaderModule;
+    if (vkCreateShaderModule(device, &createInfo, nullptr, &shaderModule) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create shader module!");
+    }
+
+    return shaderModule;
+}
+
+
+/************准备帧和提交帧***********/
+void VtpPointRenderer::prepareFrame(bool waitForFence) {
+    if (waitForFence) {
+		vkWaitForFences(device, 1, &waitFences[currentBuffer], VK_TRUE, UINT64_MAX);
+		vkResetFences(device, 1, &waitFences[currentBuffer]);
+    }
+    //确认当前currentbuffer gpu用完了，才能在这个工作台干新活
+    VkResult result= vkAcquireNextImageKHR(device, swapChain, UINT64_MAX, presentCompleteSemaphores[currentBuffer], (VkFence)nullptr, &currentImageIndex);
+}
+
+void VtpPointRenderer::submitFrame(bool skipQueueSubmit) {
+    if (!skipQueueSubmit) {
+        const VkPipelineStageFlags waitPipelineStage{ VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT };
+        VkSubmitInfo submitInfo{
+            .sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,
 			.waitSemaphoreCount = 1,
-			.pWaitSemaphores = &presentCompleteSemaphores[currentBuffer],
+            .pWaitSemaphores=&presentCompleteSemaphores[currentBuffer],
 			.pWaitDstStageMask = &waitPipelineStage,
 			.commandBufferCount = 1,
-			.pCommandBuffers = &drawCmdBuffers[currentBuffer],
+			.pCommandBuffers = &commandBuffers[currentBuffer],
 			.signalSemaphoreCount = 1,
-			.pSignalSemaphores = &renderCompleteSemaphores[currentImageIndex]
-		};
-		VK_CHECK_RESULT(vkQueueSubmit(queue, 1, &submitInfo, waitFences[currentBuffer]));
-	}
-
-	VkPresentInfoKHR presentInfo{
-		.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
-		.waitSemaphoreCount = 1,
-		.pWaitSemaphores = &renderCompleteSemaphores[currentImageIndex],
-		.swapchainCount = 1,
-		.pSwapchains = &swapChain.swapChain,
-		.pImageIndices = &currentImageIndex
-	};
-	VkResult result = vkQueuePresentKHR(queue, &presentInfo);
-	// Recreate the swapchain if it's no longer compatible with the surface (OUT_OF_DATE) or no longer optimal for presentation (SUBOPTIMAL)
-	if ((result == VK_ERROR_OUT_OF_DATE_KHR) || (result == VK_SUBOPTIMAL_KHR)) {
-		windowResize();
-		if (result == VK_ERROR_OUT_OF_DATE_KHR) {
-			return;
-		}
-	}
-	else {
-		VK_CHECK_RESULT(result);
-	}
-	// Select the next frame to render to, based on the max. no. of concurrent frames
-	currentBuffer = (currentBuffer + 1) % maxConcurrentFrames;
-}
-
-MyVulkanBase::MyVulkanBase()
-{
-	// 我们在 .h 中移除了 CommandLineParser, benchmark, settings 等
-	// 所以原来用于解析命令行参数的一大段代码都可以直接删除。
-
-	// 我们只为 Windows 开发，所以所有其他平台的宏定义 (#if defined(...)) 都可以删除。
-
-	// --- 保留 Windows 特定的初始化代码 ---
-#if defined(_WIN32)
-	// 如果需要验证层，默认就打开控制台窗口用于输出调试信息
-	// 注意：我们移除了 settings 结构体, 可以用一个简单的 bool validation 成员代替
-	// 你需要在 MyVulkanBase.h 的 public: 部分添加 bool validation = false;
-	if (validation) // 原来是 this->settings.validation
-	{
-		setupConsole("My Vulkan App");
-	}
-	setupDPIAwareness();
-#endif
-
-	// --- 保留资源路径检查 ---
-	// 这个检查很有用，可以防止程序因找不到资源而崩溃
-	struct stat info;
-	if (stat(getAssetPath().c_str(), &info) != 0)
-	{
-#if defined(_WIN32)
-		std::string msg = "Could not locate asset path in \"" + getAssetPath() + "\" !";
-		MessageBox(NULL, msg.c_str(), "Fatal error", MB_OK | MB_ICONERROR);
-#else
-		// যেহেতু আমরা শুধুমাত্র উইন্ডোজ টার্গেট করছি, এই অংশটি ঐচ্ছিকভাবে সরানো যেতে পারে
-		// (Since we are only targeting Windows, this part can optionally be removed)
-		std::cerr << "Error: Could not find asset path in " << getAssetPath() << "\n";
-#endif
-		exit(-1);
-	}
-
-	// --- 保留通过宏定义强制开启验证层的选项 ---
-	// 这是一个方便的调试功能
-#if defined(FORCE_VALIDATION)
-	validation = true;
-#endif
-}
-
-MyVulkanBase::~MyVulkanBase()
-{
-	// Clean up Vulkan resources
-	swapChain.cleanup();
-	if (descriptorPool != VK_NULL_HANDLE) {
-		vkDestroyDescriptorPool(device, descriptorPool, nullptr);
-	}
-	destroyCommandBuffers();
-	if (renderPass != VK_NULL_HANDLE) {
-		vkDestroyRenderPass(device, renderPass, nullptr);
-	}
-	for (auto& frameBuffer : frameBuffers) {
-		vkDestroyFramebuffer(device, frameBuffer, nullptr);
-	}
-	for (auto& shaderModule : shaderModules) {
-		vkDestroyShaderModule(device, shaderModule, nullptr);
-	}
-	vkDestroyImageView(device, depthStencil.view, nullptr);
-	vkDestroyImage(device, depthStencil.image, nullptr);
-	vkFreeMemory(device, depthStencil.memory, nullptr);
-	vkDestroyPipelineCache(device, pipelineCache, nullptr);
-	vkDestroyCommandPool(device, cmdPool, nullptr);
-	for (auto& fence : waitFences) {
-		vkDestroyFence(device, fence, nullptr);
-	}
-	for (auto& semaphore : presentCompleteSemaphores) {
-		vkDestroySemaphore(device, semaphore, nullptr);
-	}
-	for (auto& semaphore : renderCompleteSemaphores) {
-		vkDestroySemaphore(device, semaphore, nullptr);
-	}
-	delete vulkanDevice;
-	if (settings.validation) {
-		vks::debug::freeDebugCallback(instance);
-	}
-	vkDestroyInstance(instance, nullptr);
-#if defined(_DIRECT2DISPLAY)
-
-#elif defined(VK_USE_PLATFORM_DIRECTFB_EXT)
-	if (event_buffer)
-		event_buffer->Release(event_buffer);
-	if (surface)
-		surface->Release(surface);
-	if (window)
-		window->Release(window);
-	if (layer)
-		layer->Release(layer);
-	if (dfb)
-		dfb->Release(dfb);
-#elif defined(VK_USE_PLATFORM_WAYLAND_KHR)
-	xdg_toplevel_destroy(xdg_toplevel);
-	xdg_surface_destroy(xdg_surface);
-	wl_surface_destroy(surface);
-	if (keyboard)
-		wl_keyboard_destroy(keyboard);
-	if (pointer)
-		wl_pointer_destroy(pointer);
-	if (seat)
-		wl_seat_destroy(seat);
-	xdg_wm_base_destroy(shell);
-	wl_compositor_destroy(compositor);
-	wl_registry_destroy(registry);
-	wl_display_disconnect(display);
-#elif defined(VK_USE_PLATFORM_XCB_KHR)
-	xcb_destroy_window(connection, window);
-	xcb_disconnect(connection);
-#elif defined(VK_USE_PLATFORM_SCREEN_QNX)
-	screen_destroy_event(screen_event);
-	screen_destroy_window(screen_window);
-	screen_destroy_context(screen_context);
-#endif
-}
-
-bool MyVulkanBase::initVulkan()
-{
-
-	// 1.Create the instance
-	VkResult result = createInstance();
-	if (result != VK_SUCCESS) {
-		//vks::tools::exitFatal("Could not create Vulkan instance : \n" + vks::tools::errorString(result), result);
-		throw std::runtime_error("failed to create instance!");
-		return false;
-	}
-
-	//// 2. If requested, we enable the default validation layers for debugging
-	//if (settings.validation)
-	//{
-	//	vks::debug::setupDebugging(instance);
-	//}
-
-	// Physical device
-	uint32_t gpuCount = 0;
-	// Get number of available physical devices
-	VK_CHECK_RESULT(vkEnumeratePhysicalDevices(instance, &gpuCount, nullptr));
-	if (gpuCount == 0) {
-		//vks::tools::exitFatal("No device with Vulkan support found", -1);
-		throw std::runtime_error("No device with Vulkan support found");
-		return false;
-	}
-	// Enumerate devices
-	std::vector<VkPhysicalDevice> physicalDevices(gpuCount);
-	result = vkEnumeratePhysicalDevices(instance, &gpuCount, physicalDevices.data());
-	if (result != VK_SUCCESS) {
-		//vks::tools::exitFatal("Could not enumerate physical devices : \n" + vks::tools::errorString(result), result);
-		throw std::runtime_error("Could not enumerate physical devices");
-		return false;
-	}
-
-	// GPU selection
-
-	// Select physical device to be used for the Vulkan example
-	// Defaults to the first device unless specified by command line
-	uint32_t selectedDevice = 0;
-	for (const auto& device : physicalDevices) {
-		if (isDeviceSuitable(device)) {
-			physicalDevice = device;
-			break;
-		}
-	}
-	if (physicalDevice == VK_NULL_HANDLE) {
-		throw std::runtime_error("failed to find a suitable GPU!");
-	}
-
-
-	// GPU selection via command line argument
-	if (commandLineParser.isSet("gpuselection")) {
-		uint32_t index = commandLineParser.getValueAsInt("gpuselection", 0);
-		if (index > gpuCount - 1) {
-			std::cerr << "Selected device index " << index << " is out of range, reverting to device 0 (use -listgpus to show available Vulkan devices)" << "\n";
-		}
-		else {
-			selectedDevice = index;
-		}
-	}
-	if (commandLineParser.isSet("gpulist")) {
-		std::cout << "Available Vulkan devices" << "\n";
-		for (uint32_t i = 0; i < gpuCount; i++) {
-			VkPhysicalDeviceProperties deviceProperties;
-			vkGetPhysicalDeviceProperties(physicalDevices[i], &deviceProperties);
-			std::cout << "Device [" << i << "] : " << deviceProperties.deviceName << std::endl;
-			std::cout << " Type: " << vks::tools::physicalDeviceTypeString(deviceProperties.deviceType) << "\n";
-			std::cout << " API: " << (deviceProperties.apiVersion >> 22) << "." << ((deviceProperties.apiVersion >> 12) & 0x3ff) << "." << (deviceProperties.apiVersion & 0xfff) << "\n";
-		}
-	}
-
-	physicalDevice = physicalDevices[selectedDevice];
-
-	// Store properties (including limits), features and memory properties of the physical device (so that examples can check against them)
-	vkGetPhysicalDeviceProperties(physicalDevice, &deviceProperties);
-	vkGetPhysicalDeviceFeatures(physicalDevice, &deviceFeatures);
-	vkGetPhysicalDeviceMemoryProperties(physicalDevice, &deviceMemoryProperties);
-
-	// Derived examples can override this to set actual features (based on above readings) to enable for logical device creation
-	getEnabledFeatures();
-
-	// Vulkan device creation
-	// This is handled by a separate class that gets a logical device representation
-	// and encapsulates functions related to a device
-	vulkanDevice = new vks::VulkanDevice(physicalDevice);
-
-	// Derived examples can enable extensions based on the list of supported extensions read from the physical device
-	getEnabledExtensions();
-
-	result = vulkanDevice->createLogicalDevice(enabledFeatures, enabledDeviceExtensions, deviceCreatepNextChain);
-	if (result != VK_SUCCESS) {
-		vks::tools::exitFatal("Could not create Vulkan device: \n" + vks::tools::errorString(result), result);
-		return false;
-	}
-	device = vulkanDevice->logicalDevice;
-
-	// Get a graphics queue from the device
-	vkGetDeviceQueue(device, vulkanDevice->queueFamilyIndices.graphics, 0, &queue);
-
-	// Find a suitable depth and/or stencil format
-	VkBool32 validFormat{ false };
-	// Samples that make use of stencil will require a depth + stencil format, so we select from a different list
-	if (requiresStencil) {
-		validFormat = vks::tools::getSupportedDepthStencilFormat(physicalDevice, &depthFormat);
-	}
-	else {
-		validFormat = vks::tools::getSupportedDepthFormat(physicalDevice, &depthFormat);
-	}
-	assert(validFormat);
-
-	swapChain.setContext(instance, physicalDevice, device);
-
-	return true;
-}
-
-#if defined(_WIN32)
-// Win32 : Sets up a console window and redirects standard output to it
-void MyVulkanBase::setupConsole(std::string title)
-{
-	AllocConsole();
-	AttachConsole(GetCurrentProcessId());
-	FILE* stream;
-	freopen_s(&stream, "CONIN$", "r", stdin);
-	freopen_s(&stream, "CONOUT$", "w+", stdout);
-	freopen_s(&stream, "CONOUT$", "w+", stderr);
-	// Enable flags so we can color the output
-	HANDLE consoleHandle = GetStdHandle(STD_OUTPUT_HANDLE);
-	DWORD dwMode = 0;
-	GetConsoleMode(consoleHandle, &dwMode);
-	dwMode |= ENABLE_VIRTUAL_TERMINAL_PROCESSING;
-	SetConsoleMode(consoleHandle, dwMode);
-	SetConsoleTitle(TEXT(title.c_str()));
-}
-
-void MyVulkanBase::setupDPIAwareness()
-{
-	typedef HRESULT* (__stdcall* SetProcessDpiAwarenessFunc)(PROCESS_DPI_AWARENESS);
-
-	HMODULE shCore = LoadLibraryA("Shcore.dll");
-	if (shCore)
-	{
-		SetProcessDpiAwarenessFunc setProcessDpiAwareness =
-			(SetProcessDpiAwarenessFunc)GetProcAddress(shCore, "SetProcessDpiAwareness");
-
-		if (setProcessDpiAwareness != nullptr)
-		{
-			setProcessDpiAwareness(PROCESS_PER_MONITOR_DPI_AWARE);
-		}
-
-		FreeLibrary(shCore);
-	}
-}
-
-void MyVulkanBase::handleMessages(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
-{
-	switch (uMsg)
-	{
-	case WM_CLOSE:
-		prepared = false;
-		DestroyWindow(hWnd);
-		PostQuitMessage(0);
-		break;
-	case WM_PAINT:
-		ValidateRect(window, NULL);
-		break;
-	case WM_KEYDOWN:
-		switch (wParam)
-		{
-		case KEY_P:
-			paused = !paused;
-			break;
-		case KEY_F1:
-			ui.visible = !ui.visible;
-			break;
-		case KEY_F2:
-			if (camera.type == Camera::CameraType::lookat) {
-				camera.type = Camera::CameraType::firstperson;
-			}
-			else {
-				camera.type = Camera::CameraType::lookat;
-			}
-			break;
-		case KEY_ESCAPE:
-			PostQuitMessage(0);
-			break;
-		}
-
-		if (camera.type == Camera::firstperson)
-		{
-			switch (wParam)
-			{
-			case KEY_W:
-				camera.keys.up = true;
-				break;
-			case KEY_S:
-				camera.keys.down = true;
-				break;
-			case KEY_A:
-				camera.keys.left = true;
-				break;
-			case KEY_D:
-				camera.keys.right = true;
-				break;
-			}
-		}
-
-		keyPressed((uint32_t)wParam);
-		break;
-	case WM_KEYUP:
-		if (camera.type == Camera::firstperson)
-		{
-			switch (wParam)
-			{
-			case KEY_W:
-				camera.keys.up = false;
-				break;
-			case KEY_S:
-				camera.keys.down = false;
-				break;
-			case KEY_A:
-				camera.keys.left = false;
-				break;
-			case KEY_D:
-				camera.keys.right = false;
-				break;
-			}
-		}
-		break;
-	case WM_LBUTTONDOWN:
-		mouseState.position = glm::vec2((float)LOWORD(lParam), (float)HIWORD(lParam));
-		mouseState.buttons.left = true;
-		break;
-	case WM_RBUTTONDOWN:
-		mouseState.position = glm::vec2((float)LOWORD(lParam), (float)HIWORD(lParam));
-		mouseState.buttons.right = true;
-		break;
-	case WM_MBUTTONDOWN:
-		mouseState.position = glm::vec2((float)LOWORD(lParam), (float)HIWORD(lParam));
-		mouseState.buttons.middle = true;
-		break;
-	case WM_LBUTTONUP:
-		mouseState.buttons.left = false;
-		break;
-	case WM_RBUTTONUP:
-		mouseState.buttons.right = false;
-		break;
-	case WM_MBUTTONUP:
-		mouseState.buttons.middle = false;
-		break;
-	case WM_MOUSEWHEEL:
-	{
-		short wheelDelta = GET_WHEEL_DELTA_WPARAM(wParam);
-		camera.translate(glm::vec3(0.0f, 0.0f, (float)wheelDelta * 0.005f));
-		break;
-	}
-	case WM_MOUSEMOVE:
-	{
-		handleMouseMove(LOWORD(lParam), HIWORD(lParam));
-		break;
-	}
-	case WM_SIZE:
-		if ((prepared) && (wParam != SIZE_MINIMIZED))
-		{
-			if ((resizing) || ((wParam == SIZE_MAXIMIZED) || (wParam == SIZE_RESTORED)))
-			{
-				destWidth = LOWORD(lParam);
-				destHeight = HIWORD(lParam);
-				windowResize();
-			}
-		}
-		break;
-	case WM_GETMINMAXINFO:
-	{
-		LPMINMAXINFO minMaxInfo = (LPMINMAXINFO)lParam;
-		minMaxInfo->ptMinTrackSize.x = 64;
-		minMaxInfo->ptMinTrackSize.y = 64;
-		break;
-	}
-	case WM_ENTERSIZEMOVE:
-		resizing = true;
-		break;
-	case WM_EXITSIZEMOVE:
-		resizing = false;
-		break;
-	}
-
-	OnHandleMessage(hWnd, uMsg, wParam, lParam);
-}
-#endif
-
-void MyVulkanBase::keyPressed(uint32_t) {}
-
-void MyVulkanBase::mouseMoved(double x, double y, bool& handled) {}
-
-void MyVulkanBase::createSynchronizationPrimitives()
-{
-	// Wait fences to sync command buffer access
-	VkFenceCreateInfo fenceCreateInfo{ .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, .flags = VK_FENCE_CREATE_SIGNALED_BIT };
-	for (auto& fence : waitFences) {
-		VK_CHECK_RESULT(vkCreateFence(device, &fenceCreateInfo, nullptr, &fence));
-	}
-	// Used to ensure that image presentation is complete before starting to submit again
-	for (auto& semaphore : presentCompleteSemaphores) {
-		VkSemaphoreCreateInfo semaphoreCI{ .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
-		VK_CHECK_RESULT(vkCreateSemaphore(device, &semaphoreCI, nullptr, &semaphore));
-	}
-	// Semaphore used to ensure that all commands submitted have been finished before submitting the image to the queue
-	renderCompleteSemaphores.resize(swapChain.images.size());
-	for (auto& semaphore : renderCompleteSemaphores) {
-		VkSemaphoreCreateInfo semaphoreCI{ .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
-		VK_CHECK_RESULT(vkCreateSemaphore(device, &semaphoreCI, nullptr, &semaphore));
-	}
-}
-
-void MyVulkanBase::createCommandPool()
-{
-	VkCommandPoolCreateInfo cmdPoolInfo{
-		.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
-		.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
-		.queueFamilyIndex = swapChain.queueNodeIndex,
-	};
-	VK_CHECK_RESULT(vkCreateCommandPool(device, &cmdPoolInfo, nullptr, &cmdPool));
-}
-
-void MyVulkanBase::setupDepthStencil()
-{
-	VkImageCreateInfo imageCI{
-		.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-		.imageType = VK_IMAGE_TYPE_2D,
-		.format = depthFormat,
-		.extent = { width, height, 1 },
-		.mipLevels = 1,
-		.arrayLayers = 1,
-		.samples = VK_SAMPLE_COUNT_1_BIT,
-		.tiling = VK_IMAGE_TILING_OPTIMAL,
-		.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
-	};
-	VK_CHECK_RESULT(vkCreateImage(device, &imageCI, nullptr, &depthStencil.image));
-	VkMemoryRequirements memReqs{};
-	vkGetImageMemoryRequirements(device, depthStencil.image, &memReqs);
-
-	VkMemoryAllocateInfo memAllloc{
-		.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
-		.allocationSize = memReqs.size,
-		.memoryTypeIndex = vulkanDevice->getMemoryType(memReqs.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
-	};
-	VK_CHECK_RESULT(vkAllocateMemory(device, &memAllloc, nullptr, &depthStencil.memory));
-	VK_CHECK_RESULT(vkBindImageMemory(device, depthStencil.image, depthStencil.memory, 0));
-
-	VkImageViewCreateInfo imageViewCI{
-		.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-		.image = depthStencil.image,
-		.viewType = VK_IMAGE_VIEW_TYPE_2D,
-		.format = depthFormat,
-		.subresourceRange = {
-			.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT,
-			.baseMipLevel = 0,
-			.levelCount = 1,
-			.baseArrayLayer = 0,
-			.layerCount = 1,
-		}
-	};
-	// Stencil aspect should only be set on depth + stencil formats (VK_FORMAT_D16_UNORM_S8_UINT..VK_FORMAT_D32_SFLOAT_S8_UINT
-	if (depthFormat >= VK_FORMAT_D16_UNORM_S8_UINT) {
-		imageViewCI.subresourceRange.aspectMask |= VK_IMAGE_ASPECT_STENCIL_BIT;
-	}
-	VK_CHECK_RESULT(vkCreateImageView(device, &imageViewCI, nullptr, &depthStencil.view));
-}
-
-void MyVulkanBase::setupFrameBuffer()
-{
-	// Create frame buffers for every swap chain image, only one depth/stencil attachment is required, as this is owned by the application
-	frameBuffers.resize(swapChain.images.size());
-	for (uint32_t i = 0; i < frameBuffers.size(); i++) {
-		const VkImageView attachments[2] = { swapChain.imageViews[i], depthStencil.view };
-		VkFramebufferCreateInfo frameBufferCreateInfo{
-			.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
-			.renderPass = renderPass,
-			.attachmentCount = 2,
-			.pAttachments = attachments,
-			.width = width,
-			.height = height,
-			.layers = 1
-		};
-		VK_CHECK_RESULT(vkCreateFramebuffer(device, &frameBufferCreateInfo, nullptr, &frameBuffers[i]));
-	}
-}
-
-void MyVulkanBase::setupRenderPass()
-{
-	std::array<VkAttachmentDescription, 2> attachments{
-		// Color attachment
-		VkAttachmentDescription{
-			.format = swapChain.colorFormat,
-			.samples = VK_SAMPLE_COUNT_1_BIT,
-			.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
-			.storeOp = VK_ATTACHMENT_STORE_OP_STORE,
-			.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
-			.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
-			.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-			.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
-		},
-		// Depth attachment
-		VkAttachmentDescription{
-			.format = depthFormat,
-			.samples = VK_SAMPLE_COUNT_1_BIT,
-			.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
-			.storeOp = VK_ATTACHMENT_STORE_OP_STORE,
-			.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
-			.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
-			.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-			.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
-		}
-	};
-
-	VkAttachmentReference colorReference{ .attachment = 0, .layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL };
-	VkAttachmentReference depthReference{ .attachment = 1, .layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL };
-
-	VkSubpassDescription subpassDescription{
-		.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
-		.colorAttachmentCount = 1,
-		.pColorAttachments = &colorReference,
-		.pDepthStencilAttachment = &depthReference,
-	};
-
-	// Subpass dependencies for layout transitions
-	std::array<VkSubpassDependency, 2> dependencies{
-		VkSubpassDependency{
-			.srcSubpass = VK_SUBPASS_EXTERNAL,
-			.dstSubpass = 0,
-			.srcStageMask = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
-			.dstStageMask = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
-			.srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-			.dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT,
-		},
-		VkSubpassDependency{
-			.srcSubpass = VK_SUBPASS_EXTERNAL,
-			.dstSubpass = 0,
-			.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-			.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-			.srcAccessMask = 0,
-			.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT,
-		}
-	};
-
-	VkRenderPassCreateInfo renderPassInfo{
-		.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
-		.attachmentCount = static_cast<uint32_t>(attachments.size()),
-		.pAttachments = attachments.data(),
-		.subpassCount = 1,
-		.pSubpasses = &subpassDescription,
-		.dependencyCount = static_cast<uint32_t>(dependencies.size()),
-		.pDependencies = dependencies.data(),
-	};
-	VK_CHECK_RESULT(vkCreateRenderPass(device, &renderPassInfo, nullptr, &renderPass));
-}
-
-void MyVulkanBase::getEnabledFeatures() {}
-
-void MyVulkanBase::getEnabledExtensions() {}
-
-void MyVulkanBase::windowResize()
-{
-	if (!prepared) {
-		return;
-	}
-	prepared = false;
-	resized = true;
-
-	// Ensure all operations on the device have been finished before destroying resources
-	vkDeviceWaitIdle(device);
-
-	// Recreate swap chain
-	width = destWidth;
-	height = destHeight;
-	createSwapChain();
-
-	// Recreate the frame buffers
-	vkDestroyImageView(device, depthStencil.view, nullptr);
-	vkDestroyImage(device, depthStencil.image, nullptr);
-	vkFreeMemory(device, depthStencil.memory, nullptr);
-	setupDepthStencil();
-	for (auto& frameBuffer : frameBuffers) {
-		vkDestroyFramebuffer(device, frameBuffer, nullptr);
-	}
-	setupFrameBuffer();
-
-	if ((width > 0.0f) && (height > 0.0f)) {
-		if (settings.overlay) {
-			ui.resize(width, height);
-		}
-	}
-
-	for (auto& semaphore : presentCompleteSemaphores) {
-		vkDestroySemaphore(device, semaphore, nullptr);
-	}
-	for (auto& semaphore : renderCompleteSemaphores) {
-		vkDestroySemaphore(device, semaphore, nullptr);
-	}
-	for (auto& fence : waitFences) {
-		vkDestroyFence(device, fence, nullptr);
-	}
-	createSynchronizationPrimitives();
-
-	vkDeviceWaitIdle(device);
-
-	if ((width > 0.0f) && (height > 0.0f)) {
-		camera.updateAspectRatio((float)width / (float)height);
-	}
-
-	// Notify derived class
-	windowResized();
-
-	prepared = true;
-}
-
-void MyVulkanBase::handleMouseMove(int32_t x, int32_t y)
-{
-	int32_t dx = (int32_t)mouseState.position.x - x;
-	int32_t dy = (int32_t)mouseState.position.y - y;
-
-	bool handled = false;
-
-	mouseMoved((float)x, (float)y, handled);
-
-	if (handled) {
-		mouseState.position = glm::vec2((float)x, (float)y);
-		return;
-	}
-
-	if (mouseState.buttons.left) {
-		camera.rotate(glm::vec3(dy * camera.rotationSpeed, -dx * camera.rotationSpeed, 0.0f));
-	}
-	if (mouseState.buttons.right) {
-		camera.translate(glm::vec3(-0.0f, 0.0f, dy * .005f));
-	}
-	if (mouseState.buttons.middle) {
-		camera.translate(glm::vec3(-dx * 0.005f, -dy * 0.005f, 0.0f));
-	}
-	mouseState.position = glm::vec2((float)x, (float)y);
-}
-
-void MyVulkanBase::windowResized() {}
-
-void MyVulkanBase::createSurface()
-{
-#if defined(_WIN32)
-	swapChain.initSurface(windowInstance, window);
-#endif
-}
-
-void MyVulkanBase::createSwapChain()
-{
-	swapChain.create(width, height, settings.vsync, settings.fullscreen);
-}
-
-
-#if defined(_WIN32)
-void MyVulkanBase::OnHandleMessage(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {};
-#endif
-
-
-void MyVulkanBase::render()
-{
-	if (!prepared)
-	{
-		return;
-	}
-	MyVulkanBase::prepareFrame();
-	MyVulkanBase::updateUniformBuffers();
-	MyVulkanBase::buildCommandBuffer();
-	MyVulkanBase::submitFrame();
-}
-void MyVulkanBase::run() {
-	//全局只创建一次+根据当前窗口大小，创建的交换链和相关资源
-	initWindow;
-	initVulkan;
-	//渲染循环
-		
-	//while (窗口未关闭) :
-	//	处理用户输入。
-	//	执行每帧的渲染操作（使用已经创建好的各种对象）。
-	//	检查窗口大小是否发生了变化。
-	//如果窗口大小改变
-	//	等待GPU空闲(vkDeviceWaitIdle)，确保没有正在进行的渲染。
-	//	销毁所有第二类对象（通常与创建顺序相反：销毁帧缓冲->管线->Render Pass->深度缓冲->交换链等）。
-	//	重新调用所有第二类函数，根据新的窗口尺寸创建一套新的交换链及其相关资源。
-	//	继续主循环。
-	
-	
-	//资源回收
-	cleanup;
-
-	
-
+			.pSignalSemaphores = &renderCompleteSemaphores[currentImageIndex],//当前image完成了render，可以放工作台了
+        };
+        vkQueueSubmit(graphicsQueue, 1, &submitInfo, waitFences[currentBuffer]);
+    }
+    //告诉gpu render后怎么present
+    VkPresentInfoKHR presentInfo{
+        .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+        .waitSemaphoreCount = 1,
+        .pWaitSemaphores = &renderCompleteSemaphores[currentImageIndex],//等render完了才能present
+        .swapchainCount = 1,
+        .pSwapchains = &swapChain,
+        .pImageIndices = &currentImageIndex,
+    };
+	VkResult result = vkQueuePresentKHR(presentQueue, &presentInfo);
+    if (result != VK_SUCCESS) {
+		throw std::runtime_error("failed to present swap chain image!");
+    }
+	currentBuffer = (currentBuffer + 1) % maxConcurrentFrames; //切换到下一个工作台
 }

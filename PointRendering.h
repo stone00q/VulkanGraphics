@@ -1,217 +1,310 @@
 #pragma once
+
+#ifdef _WIN32
+#include <windows.h>
+#pragma comment(linker, "/subsystem:console")//确保控制台可见
+#endif
+#ifdef NDEBUG
+const bool enableValidationLayers = false;
+#else
+const bool enableValidationLayers = true;//是否开启验证层
+#endif
+
+
 #define GLFW_INCLUDE_VULKAN
+#include <vulkan/vulkan.h>
 #include <GLFW/glfw3.h>
-
-// --- 保留的核心头文件 ---
 #include <vector>
-#include <string>
+#include <stdexcept>
+#include <fstream>
 #include <array>
-#include <chrono>
-#include "VulkanSwapChain.h"
-#include "VulkanDevice.h" // vks::VulkanDevice 是一个非常有用的封装，建议保留
-#include "camera.hpp"     // 渲染3D场景，相机是必需的
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <assert.h>
-#include <unordered_map>
-#include <numeric>
-#include <ctime>
-#include <iostream>
-#include <random>
+#include <set>
+#include <limits>
 #include <algorithm>
-constexpr uint32_t maxConcurrentFrames{ 2 };
+#include <iostream>
+#include <chrono>
 
-class MyVulkanBase
-{
-private:
-	// --- 保留：这些是基类内部管理窗口和渲染循环的核心逻辑 ---
-	//std::string getWindowTitle() const;//是生成显示在窗口顶部标题栏的文字。一个窗口总得有个标题，所以这个函数本身的功能是必需的。
-	//uint32_t destWidth{};
-	//uint32_t destHeight{};
-	bool resizing = false;
-	void handleMouseMove(int32_t x, int32_t y);
-	void nextFrame();
-	void createPipelineCache();
-	void createCommandPool();
-	void createSynchronizationPrimitives();
-	void createSurface(); // 依赖于平台窗口
-	void createSwapChain();
-	void createCommandBuffers();
-	void destroyCommandBuffers();
-	VkResult createInstance();
+#define GLM_FORCE_RADIANS
+#define GLM_FORCE_DEPTH_ZERO_TO_ONE
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include "camera.hpp"
 
-
-	bool isDeviceSuitable(VkPhysicalDevice device) {
-		return true;
-	}
-	//只执行一次
-	void initWindow();
-	bool initVulkan();//??用bool？
-	void cleanup();
-	// --- 简化：着色器路径
-	std::string shaderDir = R"(E:\graduate\05Rendering\Vulkan\1.learnVulkan\shaders\)"; 
-
-protected:
-	// Frame counter to display fps
-	uint32_t frameCounter = 0;
-	uint32_t lastFPS = 0;
-	std::chrono::time_point<std::chrono::high_resolution_clock> lastTimestamp, tPrevEnd;
-	// Vulkan instance, stores all per-application states
-	VkInstance instance{ VK_NULL_HANDLE };
-	std::vector<std::string> supportedInstanceExtensions;
-	// Physical device (GPU) that Vulkan will use
-	VkPhysicalDevice physicalDevice{ VK_NULL_HANDLE };
-	// Stores physical device properties (for e.g. checking device limits)
-	VkPhysicalDeviceProperties deviceProperties{};
-	// Stores the features available on the selected physical device (for e.g. checking if a feature is available)
-	VkPhysicalDeviceFeatures deviceFeatures{};
-	// Stores all available memory (type) properties for the physical device
-	VkPhysicalDeviceMemoryProperties deviceMemoryProperties{};
-	/** @brief Set of physical device features to be enabled for this example (must be set in the derived constructor) */
-	VkPhysicalDeviceFeatures enabledFeatures{};
-	/** @brief Set of device extensions to be enabled for this example (must be set in the derived constructor) */
-	std::vector<const char*> enabledDeviceExtensions;
-	/** @brief Set of instance extensions to be enabled for this example (must be set in the derived constructor) */
-	std::vector<const char*> enabledInstanceExtensions;
-	/** @brief Set of layer settings to be enabled for this example (must be set in the derived constructor) */
-	std::vector<VkLayerSettingEXT> enabledLayerSettings;
-	/** @brief Optional pNext structure for passing extension structures to device creation */
-	void* deviceCreatepNextChain = nullptr;
-	/** @brief Logical device, application's view of the physical device (GPU) */
-	VkDevice device{ VK_NULL_HANDLE };
-	// Handle to the device graphics queue that command buffers are submitted to
-	VkQueue queue{ VK_NULL_HANDLE };
-	// Depth buffer format (selected during Vulkan initialization)
-	VkFormat depthFormat{ VK_FORMAT_UNDEFINED };
-	// Command buffer pool
-	VkCommandPool cmdPool{ VK_NULL_HANDLE };
-	// Command buffers used for rendering
-	std::array<VkCommandBuffer, maxConcurrentFrames> drawCmdBuffers;
-	// Global render pass for frame buffer writes
-	VkRenderPass renderPass{ VK_NULL_HANDLE };
-	// List of available frame buffers (same as number of swap chain images)
-	std::vector<VkFramebuffer>frameBuffers;
-	// Descriptor set pool
-	VkDescriptorPool descriptorPool{ VK_NULL_HANDLE };
-	// List of shader modules created (stored for cleanup)
-	std::vector<VkShaderModule> shaderModules;
-	// Pipeline cache object
-	VkPipelineCache pipelineCache{ VK_NULL_HANDLE };
-	// Wraps the swap chain to present images (framebuffers) to the windowing system
-	VulkanSwapChain swapChain;
-
-	// Synchronization related objects and variables
-	// These are used to have multiple frame buffers "in flight" to get some CPU/GPU parallelism
-	uint32_t currentImageIndex{ 0 };
-	uint32_t currentBuffer{ 0 };
-	std::array<VkSemaphore, maxConcurrentFrames> presentCompleteSemaphores{};
-	std::vector<VkSemaphore> renderCompleteSemaphores{};
-	std::array<VkFence, maxConcurrentFrames> waitFences;
-
-	bool requiresStencil{ false };
-
-
-	//重新开始
-	GLFWwindow* window;
-
-public:
-	// --- 保留：应用状态与窗口尺寸 ---
-	bool prepared = false;
-	bool resized = false;
-	uint32_t width = 1280;
-	uint32_t height = 720;
-
-	float frameTimer = 1.0f; // 用于计算 deltaTime, 很重要
-
-	/** @brief Encapsulated physical and logical vulkan device */
-	vks::VulkanDevice* vulkanDevice{};
-
-	/** @brief Example settings that can be changed e.g. by command line arguments */
-	struct Settings {
-		/** @brief Activates validation layers (and message output) when set to true */
-		bool validation = false;
-		/** @brief Set to true if fullscreen mode has been requested via command line */
-		bool fullscreen = false;
-		/** @brief Set to true if v-sync will be forced for the swapchain */
-		bool vsync = false;
-		/** @brief Enable UI overlay */
-		bool overlay = true;
-	} settings;
-
-	// --- 保留：输入处理 ---
-	struct {
-		struct {
-			bool left = false;
-			bool right = false;
-			bool middle = false;
-		} buttons;
-		glm::vec2 position;
-	} mouseState;
-
-	VkClearColorValue defaultClearColor = { { 0.025f, 0.025f, 0.025f, 1.0f } };
-
-	// Defines a frame rate independent timer value clamped from -1.0...1.0
-	// For use in animations, rotations, etc.
-	float timer = 0.0f;
-	// Multiplier for speeding up (or slowing down) the global timer
-	float timerSpeed = 0.25f;
-	bool paused = false;
-
-	// --- 保留：相机与视图 ---
-	Camera camera;
-
-	// --- 保留：应用信息 ---
-	std::string title = "My Vulkan App";
-	std::string name = "MyVulkanApp";
-	uint32_t apiVersion = VK_API_VERSION_1_0;
-	VkClearColorValue defaultClearColor = { { 0.025f, 0.025f, 0.025f, 1.0f } };
-
-	/** @brief Default depth stencil attachment used by the default render pass */
-	struct {
-		VkImage image;
-		VkDeviceMemory memory;
-		VkImageView view;
-	} depthStencil{};
-
-	MyVulkanBase();
-	virtual ~MyVulkanBase();
-
-	// --- 核心公共接口，必须保留 ---
-	void renderLoop();
-	void windowResize(); // 用于处理窗口大小变化
-
-	// --- 平台相关接口：只保留 Windows ---
-	void setupConsole(std::string title);
-	void setupDPIAwareness();
-	void handleMessages(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
-	virtual void OnHandleMessage(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
-
-
-	// --- 核心虚函数 (由你的子类来实现)，必须保留 ---
-	virtual void render() ; // 这是你的主渲染函数
-	virtual void getEnabledFeatures();
-	virtual void getEnabledExtensions();
-	virtual void prepare();/** @brief Prepares all Vulkan resources and functions required to run the sample */
-
-	// --- 可选的虚函数，根据需要保留 ---
-	virtual void keyPressed(uint32_t);
-	virtual void mouseMoved(double x, double y, bool& handled);
-	virtual void windowResized();
-	// virtual void OnUpdateUIOverlay(vks::UIOverlay *overlay); // 如果移除 UI, 这个也删掉
-
-	// --- 核心辅助函数，必须保留 ---
-	VkPipelineShaderStageCreateInfo loadShader(std::string fileName, VkShaderStageFlagBits stage);
-	void windowResize();
-	/** @brief Entry point for the main render loop */
-	void renderLoop();
-	void prepareFrame(bool waitForFence = true);
-	void submitFrame(bool skipQueueSubmit = false);
-
-	// --- 默认实现，可以被子类重写，建议保留 ---
-	virtual void setupDepthStencil();
-	virtual void setupFrameBuffer();
-	virtual void setupRenderPass();
-	
-	void run();
+#include <vtkSmartPointer.h>
+#include <vtkXMLPolyDataReader.h>
+#include <vtkPolyData.h>
+#include <vtkPoints.h>
+#include "VulkanBuffer.h"
+//常量、
+const std::vector<const char*> validationLayers = {
+    "VK_LAYER_KHRONOS_validation"
 };
+
+const std::vector<const char*> deviceExtensions = {
+    VK_KHR_SWAPCHAIN_EXTENSION_NAME
+};
+// 相关readFile文件路径常量
+const std::string VTP_FILE_PATH = "E:\\graduate\\05Rendering\\Vulkan\\1.learnVulkan\\data\\particles_step_0327.vtp";
+const std::string SHADER_DIR = "shaders/";
+const uint32_t maxConcurrentFrames{ 2 };
+
+
+struct Vertex {
+    glm::vec3 pos;
+    glm::vec3 color;
+};
+struct UniformData {
+    //glm::mat4 model;
+    glm::mat4 view;
+    glm::mat4 projection;
+};
+struct QueueFamilyIndices {
+    uint32_t graphicsFamily = -1;
+    uint32_t presentFamily = -1;
+
+    bool isComplete() {
+        return graphicsFamily != -1 && presentFamily != -1;
+    }
+};
+struct SwapChainSupportDetails {
+    VkSurfaceCapabilitiesKHR capabilities;
+    std::vector<VkSurfaceFormatKHR> formats;
+    std::vector<VkPresentModeKHR> presentModes;
+};
+
+
+class VtpPointRenderer {
+public:
+    uint32_t width = 1280;
+    uint32_t height = 720;
+    float frameTimer = 1.0f;//定时器
+    void run() {
+        initWindow();
+        initVulkan();
+        renderLoop();
+        
+    }
+    VtpPointRenderer();
+    ~VtpPointRenderer();
+
+private:
+
+    uint32_t currentImageIndex{ 0 };
+    uint32_t currentBuffer{ 0 };
+
+    GLFWwindow* window;
+    VkInstance instance;
+    VkDebugUtilsMessengerEXT debugMessenger;
+    VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
+    VkPhysicalDeviceMemoryProperties memoryProperties{};
+    VkDevice device{ VK_NULL_HANDLE };
+    VkQueue graphicsQueue;
+    VkQueue presentQueue;
+    VkSurfaceKHR surface;
+    VkSwapchainKHR swapChain{ VK_NULL_HANDLE };
+    VkFormat swapChainImageFormat;
+    VkExtent2D swapChainExtent;
+    VkCommandPool commandPool;
+    VkDescriptorPool descriptorPool;
+
+    std::vector<VkImage> swapChainImages;
+    std::vector<VkImageView> swapChainImageViews;
+    std::vector<VkFramebuffer> swapChainFramebuffers;
+    std::array<VkCommandBuffer, maxConcurrentFrames> commandBuffers;
+    std::array<VkSemaphore, maxConcurrentFrames> presentCompleteSemaphores{};//present完了的，可以重新绘制的image
+	std::vector<VkSemaphore> renderCompleteSemaphores{};//render完了，可以present的image,这个和交换链中的image数量匹配
+    std::array<VkFence,maxConcurrentFrames> waitFences;
+    std::array<vks::Buffer, maxConcurrentFrames> uniformBuffers{};
+    std::array<VkDescriptorSet, maxConcurrentFrames> descriptorSets{};
+
+
+    VkRenderPass renderPass;
+    VkPipelineLayout pipelineLayout;
+    VkPipeline graphicsPipeline;
+    std::vector<VkShaderModule> shaderModules;
+    VkDescriptorSetLayout descriptorSetLayout;
+    //VkDescriptorSet descriptorSet;
+
+
+    VkBuffer vertexBuffer;
+    VkDeviceMemory vertexBufferMemory;
+    VkBuffer uniformBuffer;
+    VkDeviceMemory uniformBufferMemory;
+    void* uniformBufferMapped;
+
+
+    glm::vec3 minBounds = glm::vec3(std::numeric_limits<float>::max());
+    glm::vec3 maxBounds = glm::vec3(std::numeric_limits<float>::lowest());
+
+    std::vector<Vertex> vertices;
+	UniformData uniformData;
+
+    //bool prepared = false;//这个应该是和windowresize相关，目前没用到
+    Camera camera;
+	//bool prepared = true;
+ 
+    
+    //初始化
+    void initWindow();
+    void initVulkan();
+
+    // 文件加载函数
+    void loadVTP(const std::string& filename);
+    static std::vector<char> readFile(const std::string& filename);
+
+
+	//渲染主循环
+    void renderLoop();
+    void render();//每次循环主体
+
+    // Vulkan 初始化辅助函数
+    void createInstance();
+    void createSurface();
+    void pickPhysicalDevice();
+    bool isDeviceSuitable(VkPhysicalDevice device);
+    QueueFamilyIndices findQueueFamilies(VkPhysicalDevice device);
+    bool checkDeviceExtensionSupport(VkPhysicalDevice device);
+    SwapChainSupportDetails querySwapChainSupport(VkPhysicalDevice device);
+    void createLogicalDevice();
+    void createSwapChain();
+    VkSurfaceFormatKHR chooseSwapSurfaceFormat(const std::vector<VkSurfaceFormatKHR>& availableFormats);
+    VkPresentModeKHR chooseSwapPresentMode(const std::vector<VkPresentModeKHR>& availablePresentModes);
+    VkExtent2D chooseSwapExtent(const VkSurfaceCapabilitiesKHR& capabilities);
+    //void createDescriptorPool();
+    void createCommandPool();
+    void createImageViews();
+    void createSyncObjects();
+    void createCommandBuffers();
+    void destroyCommandBuffers();
+
+    
+
+    //void createDescriptorSetLayout();
+    //void createDescriptorSet();
+    VkVertexInputBindingDescription getBindingDescription();
+    std::array<VkVertexInputAttributeDescription, 2>  getAttributeDescriptions();
+
+    VkShaderModule createShaderModule(const std::vector<char>& code);
+    void createGraphicsPipeline();
+    void createRenderPass();
+    void recordCommandBuffer(VkCommandBuffer commandBuffer, uint32_t imageIndex);
+
+
+
+    void createFramebuffers();
+    void createBuffer(VkDeviceSize size, VkBufferUsageFlags usageFlags, VkMemoryPropertyFlags memoryPropertyFlags, VkBuffer& buffer, VkDeviceMemory& bufferMemory);
+    VkResult createBuffer(VkBufferUsageFlags usageFlags, VkMemoryPropertyFlags memoryPropertyFlags, vks::Buffer* buffer, VkDeviceSize size, void* data = nullptr);
+    void createUniformBuffers();
+
+    void createVertexBuffer();
+    void copyBuffer(VkBuffer srcBuffer, VkBuffer dstBuffer, VkDeviceSize size);
+ 
+
+    void updateUniformBuffers();
+	void buildCommandBuffer();//对于当前处理的fram，构建命令缓冲
+    // Most boilerplate functions (createInstance, createSurface, pickPhysicalDevice, etc.)
+    // are omitted for brevity. You should have them from your original code.
+    // Ensure you have implementations for readFile, createShaderModule, findMemoryType, etc.
+    // I will add the drawFrame back in fully as it's critical.
+    //void drawFrame();
+    void setupDescriptors();
+    // Assume all other necessary helper functions from a standard Vulkan setup are present
+    uint32_t getMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties);
+
+
+   
+
+    
+    void prepareFrame(bool waitForFence = true);//获取下一帧准备渲染
+    void submitFrame(bool skipQueueSubmit = false);//将当前帧提交到swapchain
+
+
+
+
+    struct {
+        struct {
+            bool left = false;
+            bool right = false;
+            bool middle = false;
+        } buttons;
+        glm::vec2 position = glm::vec2(0.0f);
+    } mouseState;
+    struct {
+        bool left = false;
+        bool right = false;
+        bool up = false;
+        bool down = false;
+    } keys;
+    //glfw输入处理，回调函数机制
+    // 在初始化函数中设置 GLFW 回调
+    void setupGLFWCallbacks(GLFWwindow* window) {
+        glfwSetWindowUserPointer(window, this);
+
+        // 键盘回调和窗口大小回调，暂不考虑
+
+        // 鼠标按钮回调
+        glfwSetMouseButtonCallback(window, [](GLFWwindow* window, int button, int action, int mods) {
+            auto* app = static_cast<VtpPointRenderer*>(glfwGetWindowUserPointer(window));
+            app->handleMouseButtonEvent(button, action);
+            });
+
+        // 鼠标滚轮回调
+        glfwSetScrollCallback(window, [](GLFWwindow* window, double xoffset, double yoffset) {
+            auto* app = static_cast<VtpPointRenderer*>(glfwGetWindowUserPointer(window));
+            app->handleMouseScrollEvent(static_cast<float>(yoffset));
+            });
+
+        // 鼠标移动回调
+        glfwSetCursorPosCallback(window, [](GLFWwindow* window, double xpos, double ypos) {
+            auto* app = static_cast<VtpPointRenderer*>(glfwGetWindowUserPointer(window));
+            app->handleMouseMoveEvent(static_cast<float>(xpos), static_cast<float>(ypos));
+            });
+    }
+    // 鼠标按钮事件处理
+    void handleMouseButtonEvent(int button, int action) {
+        bool pressed = (action == GLFW_PRESS);
+
+        double xpos, ypos;
+        glfwGetCursorPos(window, &xpos, &ypos);
+        mouseState.position = glm::vec2(static_cast<float>(xpos), static_cast<float>(ypos));
+
+        switch (button) {
+        case GLFW_MOUSE_BUTTON_LEFT:
+            mouseState.buttons.left = pressed;
+            break;
+        case GLFW_MOUSE_BUTTON_RIGHT:
+            mouseState.buttons.right = pressed;
+            break;
+        case GLFW_MOUSE_BUTTON_MIDDLE:
+            mouseState.buttons.middle = pressed;
+            break;
+        }
+    }
+
+    // 鼠标滚轮事件处理
+    void handleMouseScrollEvent(float yoffset) {
+        //std::cout << "Scroll event received: yoffset = " << yoffset << std::endl;
+        camera.translate(glm::vec3(0.0f, 0.0f, yoffset * 0.1f));
+    }
+
+    // 鼠标移动事件处理
+    void handleMouseMoveEvent(float xpos, float ypos) {
+        // 更新鼠标位置
+        glm::vec2 newPos(xpos, ypos);
+        glm::vec2 delta = newPos - mouseState.position;
+        mouseState.position = newPos;
+
+        // 如果左键按下，处理相机旋转
+        if (mouseState.buttons.left) {
+            // 根据鼠标移动量计算旋转角度
+            glm::vec3 rotationDelta(
+                -delta.y * camera.rotationSpeed,
+                -delta.x * camera.rotationSpeed,
+                0.0f
+            );
+            camera.rotate(rotationDelta);
+        }
+    }
+};
+
+

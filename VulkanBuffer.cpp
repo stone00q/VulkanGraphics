@@ -9,7 +9,6 @@
 */
 
 #include "VulkanBuffer.h"
-
 namespace vks
 {	
 	/** 
@@ -74,7 +73,9 @@ namespace vks
 	*/
 	void Buffer::copyTo(void* data, VkDeviceSize size)
 	{
-		assert(mapped);
+		if (data == nullptr) {
+			throw std::runtime_error("Cannot copy to buffer, data pointer is null");
+		}
 		memcpy(mapped, data, size);
 	}
 

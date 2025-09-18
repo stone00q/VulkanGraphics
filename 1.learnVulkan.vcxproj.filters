@@ -25,24 +25,23 @@
     <ClCompile Include="PointRendering.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-  </ItemGroup>
-  <ItemGroup>
-    <None Include="point.vert">
-      <Filter>shaders</Filter>
-    </None>
-    <None Include="point.frag">
-      <Filter>shaders</Filter>
-    </None>
-    <None Include="frag.spv">
-      <Filter>shaders</Filter>
-    </None>
-    <None Include="vert.spv">
-      <Filter>shaders</Filter>
-    </None>
+    <ClCompile Include="VulkanBuffer.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="PointRendering.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="camera.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="VulkanBuffer.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="shaders\point.frag" />
+    <None Include="shaders\point.vert" />
   </ItemGroup>
 </Project>
