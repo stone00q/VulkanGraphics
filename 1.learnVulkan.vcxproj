@@ -172,6 +172,7 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="shaders\point.frag" />
+    <None Include="shaders\point.geom" />
     <None Include="shaders\point.vert" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

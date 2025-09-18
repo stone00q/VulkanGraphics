@@ -57,6 +57,7 @@ struct UniformData {
     //glm::mat4 model;
     glm::mat4 view;
     glm::mat4 projection;
+    //float pointSize;
 };
 struct QueueFamilyIndices {
     uint32_t graphicsFamily = -1;
@@ -186,6 +187,7 @@ private:
 
     VkShaderModule createShaderModule(const std::vector<char>& code);
     void createGraphicsPipeline();
+	void createGraphicsPipeline_GeometryShader();//带几何着色器的管线
     void createRenderPass();
     void recordCommandBuffer(VkCommandBuffer commandBuffer, uint32_t imageIndex);
 

@@ -43,5 +43,6 @@
   <ItemGroup>
     <None Include="shaders\point.frag" />
     <None Include="shaders\point.vert" />
+    <None Include="shaders\point.geom" />
   </ItemGroup>
 </Project>
