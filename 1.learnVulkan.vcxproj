@@ -163,6 +163,8 @@
   <ItemGroup>
     <ClCompile Include="main.cpp" />
     <ClCompile Include="PointRendering.cpp" />
+    <ClCompile Include="SphereGenerator.cpp" />
+    <ClCompile Include="SphereGenerator.h" />
     <ClCompile Include="VulkanBuffer.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -172,7 +174,6 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="shaders\point.frag" />
-    <None Include="shaders\point.geom" />
     <None Include="shaders\point.vert" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

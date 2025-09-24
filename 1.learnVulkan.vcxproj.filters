@@ -28,6 +28,12 @@
     <ClCompile Include="VulkanBuffer.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="SphereGenerator.h">
+      <Filter>Header Files</Filter>
+    </ClCompile>
+    <ClCompile Include="SphereGenerator.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="PointRendering.h">
@@ -43,6 +49,5 @@
   <ItemGroup>
     <None Include="shaders\point.frag" />
     <None Include="shaders\point.vert" />
-    <None Include="shaders\point.geom" />
   </ItemGroup>
 </Project>

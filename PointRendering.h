@@ -35,6 +35,7 @@ const bool enableValidationLayers = true;//是否开启验证层
 #include <vtkPolyData.h>
 #include <vtkPoints.h>
 #include "VulkanBuffer.h"
+#include "SphereGenerator.h"
 //常量、
 const std::vector<const char*> validationLayers = {
     "VK_LAYER_KHRONOS_validation"
@@ -51,7 +52,7 @@ const uint32_t maxConcurrentFrames{ 2 };
 
 struct Vertex {
     glm::vec3 pos;
-    glm::vec3 color;
+    glm::vec3 color;//实例化渲染的时候，就理解为实例化数据
 };
 struct UniformData {
     //glm::mat4 model;
@@ -83,7 +84,6 @@ public:
         initWindow();
         initVulkan();
         renderLoop();
-        
     }
     VtpPointRenderer();
     ~VtpPointRenderer();
@@ -143,7 +143,9 @@ private:
     //bool prepared = false;//这个应该是和windowresize相关，目前没用到
     Camera camera;
 	//bool prepared = true;
- 
+
+    //添加球体model
+    SphereGenerator instanceModel;
     
     //初始化
     void initWindow();
@@ -184,10 +186,13 @@ private:
     //void createDescriptorSet();
     VkVertexInputBindingDescription getBindingDescription();
     std::array<VkVertexInputAttributeDescription, 2>  getAttributeDescriptions();
+    std::vector<VkVertexInputBindingDescription> getBindingDescriptions_Instancing();
+    std::vector<VkVertexInputAttributeDescription> getAttributeDescriptions_Instancing();
 
     VkShaderModule createShaderModule(const std::vector<char>& code);
     void createGraphicsPipeline();
 	void createGraphicsPipeline_GeometryShader();//带几何着色器的管线
+	void createGraphicsPipeline_InstanceRendering();//实例化渲染的管线
     void createRenderPass();
     void recordCommandBuffer(VkCommandBuffer commandBuffer, uint32_t imageIndex);
 
@@ -204,6 +209,7 @@ private:
 
     void updateUniformBuffers();
 	void buildCommandBuffer();//对于当前处理的fram，构建命令缓冲
+    void buildCommandBufferInstance();
     // Most boilerplate functions (createInstance, createSurface, pickPhysicalDevice, etc.)
     // are omitted for brevity. You should have them from your original code.
     // Ensure you have implementations for readFile, createShaderModule, findMemoryType, etc.
@@ -214,14 +220,14 @@ private:
     uint32_t getMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties);
 
 
-   
+    // 创建球体缓冲区和实例数据
+    void prepareInstanceModelData();
 
-    
     void prepareFrame(bool waitForFence = true);//获取下一帧准备渲染
     void submitFrame(bool skipQueueSubmit = false);//将当前帧提交到swapchain
 
-
-
+   
+    //包含intance数据
 
     struct {
         struct {

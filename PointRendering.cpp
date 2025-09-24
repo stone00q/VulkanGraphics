@@ -14,7 +14,7 @@ void VtpPointRenderer::initVulkan() {
     std::cout << "Loading VTP file from: " << VTP_FILE_PATH << std::endl;
     loadVTP(VTP_FILE_PATH);
     std::cout << "Successfully loaded " << vertices.size() << " points." << std::endl;
-
+    instanceModel.generateSphere(0.01f, 10, 10);
 
     // =================================================================
    // 阶段 1: Vulkan 基础组件 (核心环境搭建)
@@ -44,18 +44,20 @@ void VtpPointRenderer::initVulkan() {
     // 必须按照严格的依赖顺序创建
     // =================================================================
     createRenderPass();         // 8. 创建渲染流程 (定义渲染的附件和子流程)
-    //createDescriptorSetLayout();// 9. 创建描述符集布局 (定义UBO等资源如何绑定到着色器)
     // createPipelineLayout();  // 注意: 您的代码里没有这个函数，但它通常在这里
                                 // 它依赖于 DescriptorSetLayout，被 Pipeline 创建所依赖
     createVertexBuffer();       // 14. 创建顶点缓冲 (将顶点数据上传到GPU)
+	prepareInstanceModelData();//为instance rendering准备数据,instance渲染相关
+
     createUniformBuffers();      // 15. 创建统一缓冲 (用于MVP矩阵等)//数据缓冲必须在描述符之前
     setupDescriptors();//从descriptorpool->descriptorSetLayout---->descriptorSet
     //createGraphicsPipeline();   // 10. 创建图形管线 (依赖 RenderPass 和 PipelineLayout)
-	createGraphicsPipeline_GeometryShader();//带几何着色器的管线
+	//createGraphicsPipeline_GeometryShader();//带几何着色器的管线
+	createGraphicsPipeline_InstanceRendering();//intance渲染，实例化渲染的管线
     createFramebuffers();       // 11. 创建帧缓冲 (依赖 ImageView 和 RenderPass)
 
 
-
+    //用于instance rendering的模型buffer
 
     // =================================================================
     // 阶段 6: 同步对象
@@ -206,7 +208,8 @@ void VtpPointRenderer::render() {
     //}
     prepareFrame();
     updateUniformBuffers();
-    buildCommandBuffer();
+	//buildCommandBuffer();//每一帧都重新录制命令缓冲
+	buildCommandBufferInstance();//实例化渲染的命令缓冲录制instance
     submitFrame();
 	
     
@@ -584,24 +587,6 @@ void VtpPointRenderer::createRenderPass() {
     }
 }
 
-//void VtpPointRenderer::createDescriptorSetLayout() {
-//    VkDescriptorSetLayoutBinding uboLayoutBinding{};
-//    uboLayoutBinding.binding = 0;
-//    uboLayoutBinding.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-//    uboLayoutBinding.descriptorCount = 1;
-//    uboLayoutBinding.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
-//    uboLayoutBinding.pImmutableSamplers = nullptr;
-//
-//    VkDescriptorSetLayoutCreateInfo layoutInfo{};
-//    layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-//    layoutInfo.bindingCount = 1;
-//    layoutInfo.pBindings = &uboLayoutBinding;
-//
-//    if (vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &descriptorSetLayout) != VK_SUCCESS) {
-//        throw std::runtime_error("failed to create descriptor set layout!");
-//    }
-//}
-
 void VtpPointRenderer::createGraphicsPipeline() {
     auto vertShaderCode = readFile(SHADER_DIR + "vert.spv");
     auto fragShaderCode = readFile(SHADER_DIR + "frag.spv");
@@ -831,6 +816,120 @@ void VtpPointRenderer::createGraphicsPipeline_GeometryShader() {
 
     vkDestroyShaderModule(device, vertShaderModule, nullptr);
 }
+void VtpPointRenderer::createGraphicsPipeline_InstanceRendering() {
+    auto vertShaderCode = readFile(SHADER_DIR + "vert.spv");
+    auto fragShaderCode = readFile(SHADER_DIR + "frag.spv");
+    VkShaderModule vertShaderModule = createShaderModule(vertShaderCode);
+    VkShaderModule fragShaderModule = createShaderModule(fragShaderCode);
+
+    VkPipelineShaderStageCreateInfo vertShaderStageInfo{};
+    vertShaderStageInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    vertShaderStageInfo.stage = VK_SHADER_STAGE_VERTEX_BIT;
+    vertShaderStageInfo.module = vertShaderModule;
+    vertShaderStageInfo.pName = "main";
+
+    VkPipelineShaderStageCreateInfo fragShaderStageInfo{};
+    fragShaderStageInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    fragShaderStageInfo.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+    fragShaderStageInfo.module = fragShaderModule;
+    fragShaderStageInfo.pName = "main";
+
+    VkPipelineShaderStageCreateInfo shaderStages[] = { vertShaderStageInfo, fragShaderStageInfo };
+
+    VkPipelineVertexInputStateCreateInfo vertexInputInfo{};
+    vertexInputInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+
+    auto bindingDescriptions = getBindingDescriptions_Instancing();
+    auto attributeDescriptions = getAttributeDescriptions_Instancing();
+
+    vertexInputInfo.vertexBindingDescriptionCount = static_cast<uint32_t>(bindingDescriptions.size());
+    vertexInputInfo.vertexAttributeDescriptionCount = static_cast<uint32_t>(attributeDescriptions.size());
+    vertexInputInfo.pVertexBindingDescriptions = bindingDescriptions.data();
+    vertexInputInfo.pVertexAttributeDescriptions = attributeDescriptions.data();
+
+    VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
+    inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+    // =================================================================================================
+    // 修改点 5: 将拓扑设置为三角形列表
+    // =================================================================================================
+    inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    inputAssembly.primitiveRestartEnable = VK_FALSE;
+
+    VkPipelineViewportStateCreateInfo viewportState{};
+    viewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+    viewportState.viewportCount = 1;
+    viewportState.scissorCount = 1;
+	//修改光栅化为fill模式
+    VkPipelineRasterizationStateCreateInfo rasterizer{};
+    rasterizer.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+    rasterizer.depthClampEnable = VK_FALSE;
+    rasterizer.rasterizerDiscardEnable = VK_FALSE;
+    rasterizer.polygonMode = VK_POLYGON_MODE_FILL; // Use POINT mode for rasterizer
+    rasterizer.lineWidth = 1.0f;
+    rasterizer.cullMode = VK_CULL_MODE_BACK_BIT;   // <--- 修改：开启背面剔除以提高性能
+    rasterizer.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+    rasterizer.depthBiasEnable = VK_FALSE;
+    // =================================================================================================
+    // 修改点 6: 对点来说背面剔除无意义
+    // =================================================================================================
+    rasterizer.cullMode = VK_CULL_MODE_NONE;
+    rasterizer.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+    rasterizer.depthBiasEnable = VK_FALSE;
+
+    //考虑添加深度测试
+    VkPipelineMultisampleStateCreateInfo multisampling{};
+    multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+    multisampling.sampleShadingEnable = VK_FALSE;
+    multisampling.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+
+    VkPipelineColorBlendAttachmentState colorBlendAttachment{};
+    colorBlendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    colorBlendAttachment.blendEnable = VK_FALSE;
+
+    VkPipelineColorBlendStateCreateInfo colorBlending{};
+    colorBlending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+    colorBlending.logicOpEnable = VK_FALSE;
+    colorBlending.attachmentCount = 1;
+    colorBlending.pAttachments = &colorBlendAttachment;
+
+    std::vector<VkDynamicState> dynamicStates = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
+    VkPipelineDynamicStateCreateInfo dynamicState{};
+    dynamicState.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+    dynamicState.dynamicStateCount = static_cast<uint32_t>(dynamicStates.size());
+    dynamicState.pDynamicStates = dynamicStates.data();
+
+    VkPipelineLayoutCreateInfo pipelineLayoutInfo{};
+    pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    pipelineLayoutInfo.setLayoutCount = 1;
+    pipelineLayoutInfo.pSetLayouts = &descriptorSetLayout;
+
+    if (vkCreatePipelineLayout(device, &pipelineLayoutInfo, nullptr, &pipelineLayout) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create pipeline layout!");
+    }
+
+    VkGraphicsPipelineCreateInfo pipelineInfo{};
+    pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+    pipelineInfo.stageCount = 2;
+    pipelineInfo.pStages = shaderStages;
+    pipelineInfo.pVertexInputState = &vertexInputInfo;
+    pipelineInfo.pInputAssemblyState = &inputAssembly;
+    pipelineInfo.pViewportState = &viewportState;
+    pipelineInfo.pRasterizationState = &rasterizer;
+    pipelineInfo.pMultisampleState = &multisampling;
+    pipelineInfo.pColorBlendState = &colorBlending;
+    pipelineInfo.pDynamicState = &dynamicState;
+    pipelineInfo.layout = pipelineLayout;
+    pipelineInfo.renderPass = renderPass;
+    pipelineInfo.subpass = 0;
+
+    if (vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &graphicsPipeline) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create graphics pipeline!");
+    }
+
+    vkDestroyShaderModule(device, fragShaderModule, nullptr);
+    vkDestroyShaderModule(device, vertShaderModule, nullptr);
+}
+
 void VtpPointRenderer::createFramebuffers() {
     swapChainFramebuffers.resize(swapChainImageViews.size());
     for (size_t i = 0; i < swapChainImageViews.size(); i++) {
@@ -1147,6 +1246,21 @@ VkVertexInputBindingDescription VtpPointRenderer::getBindingDescription() {
     bindingDescription.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
     return bindingDescription;
 }
+std::vector<VkVertexInputBindingDescription> VtpPointRenderer::getBindingDescriptions_Instancing() {
+    std::vector<VkVertexInputBindingDescription> bindingDescriptions(2);
+
+    // Binding 0: 球体模型顶点数据 (Per-Vertex)
+    bindingDescriptions[0].binding = 0;
+    bindingDescriptions[0].stride = sizeof(SphereVertex);
+    bindingDescriptions[0].inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
+
+    // Binding 1: 实例数据 (Per-Instance)
+    bindingDescriptions[1].binding = 1;
+    bindingDescriptions[1].stride = sizeof(Vertex);
+    bindingDescriptions[1].inputRate = VK_VERTEX_INPUT_RATE_INSTANCE;
+
+    return bindingDescriptions;
+}
 
 std::array<VkVertexInputAttributeDescription, 2>  VtpPointRenderer::getAttributeDescriptions() {
     std::array<VkVertexInputAttributeDescription, 2> attributeDescriptions{};
@@ -1162,7 +1276,37 @@ std::array<VkVertexInputAttributeDescription, 2>  VtpPointRenderer::getAttribute
     attributeDescriptions[1].offset = offsetof(Vertex, color);
     return attributeDescriptions;
 }
+std::vector<VkVertexInputAttributeDescription> VtpPointRenderer::getAttributeDescriptions_Instancing() {
+    std::vector<VkVertexInputAttributeDescription> attributeDescriptions(4); // 总共4个属性
 
+    // --- 来自球体模型 (Binding 0) ---
+    // location = 0: Sphere Vertex Position
+    attributeDescriptions[0].binding = 0;
+    attributeDescriptions[0].location = 0;
+    attributeDescriptions[0].format = VK_FORMAT_R32G32B32_SFLOAT;
+    attributeDescriptions[0].offset = offsetof(SphereVertex, pos);
+
+    // location = 1: Sphere Vertex Normal
+    attributeDescriptions[1].binding = 0;
+    attributeDescriptions[1].location = 1;
+    attributeDescriptions[1].format = VK_FORMAT_R32G32B32_SFLOAT;
+    attributeDescriptions[1].offset = offsetof(SphereVertex, normal);
+
+    // --- 来自实例数据 (Binding 1) ---
+    // location = 2: Instance Position
+    attributeDescriptions[2].binding = 1;
+    attributeDescriptions[2].location = 2;
+    attributeDescriptions[2].format = VK_FORMAT_R32G32B32_SFLOAT;
+    attributeDescriptions[2].offset = offsetof(Vertex, pos);
+
+    // location = 3: Instance Color
+    attributeDescriptions[3].binding = 1;
+    attributeDescriptions[3].location = 3;
+    attributeDescriptions[3].format = VK_FORMAT_R32G32B32_SFLOAT;
+    attributeDescriptions[3].offset = offsetof(Vertex, color);
+
+    return attributeDescriptions;
+}
 void VtpPointRenderer::recordCommandBuffer(VkCommandBuffer commandBuffer, uint32_t imageIndex) {
     VkCommandBufferBeginInfo beginInfo{};
     beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
@@ -1220,7 +1364,7 @@ void VtpPointRenderer::buildCommandBuffer() {
     };
 
     VkClearValue clearValues[2]{};
-    clearValues[0].color = { { 0.0f, 0.0f, 0.2f, 0.0f } };
+    clearValues[0].color = { { 1.0f, 1.0f, 1.0f, 0.0f } };
     clearValues[1].depthStencil = { 1.0f, 0 };
 
     VkRenderPassBeginInfo renderPassBeginInfo{};
@@ -1269,39 +1413,65 @@ void VtpPointRenderer::buildCommandBuffer() {
 		throw std::runtime_error("failed to end command buffer ");
     }
 }
-//void VtpPointRenderer::updateUniformBuffer() {
-//    static auto startTime = std::chrono::high_resolution_clock::now();
-//    auto currentTime = std::chrono::high_resolution_clock::now();
-//    float time = std::chrono::duration<float, std::chrono::seconds::period>(currentTime - startTime).count();
-//
-//    UniformBufferObject ubo{};
-//    //ubo.model = glm::rotate(glm::mat4(1.0f), time * glm::radians(45.0f), glm::vec3(0.0f, 0.0f, 1.0f));
-//    //ubo.view = glm::lookAt(glm::vec3(2.0f, 2.0f, 2.0f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f));
-//    //ubo.proj = glm::perspective(glm::radians(45.0f), swapChainExtent.width / (float)swapChainExtent.height, 0.1f, 10.0f);
-//    // 1. 视图矩阵 (View Matrix) -> 定义相机位置和朝向
-//    ubo.model = glm::mat4(1.0f); // 模型矩阵设为单位矩阵，表示不进行任何变换
-//    // 1. 视图矩阵 (View Matrix)
-//    // 将相机沿着Y轴负方向拉远到-25的位置，确保能俯瞰整个[-9, 9]的立方体。
-//    ubo.view = glm::lookAt(
-//        glm::vec3(0.0f, -25.0f, 0.0f), // 相机位置 (安全距离)
-//        glm::vec3(0.0f, 0.0f, 0.0f),   // 目标点 (立方体中心)
-//        glm::vec3(0.0f, 0.0f, 1.0f)    // “上”方向
-//    );
-//
-//    // 2. 投影矩阵 (Projection Matrix)
-//    // 将最远可视距离增加到100.0，确保相机能看到25个单位外的物体。
-//    ubo.proj = glm::perspective(
-//        glm::radians(45.0f),
-//        swapChainExtent.width / (float)swapChainExtent.height,
-//        0.1f,
-//        100.0f // 增加远裁剪面距离
-//    );
-//    ubo.proj[1][1] *= -1; // GLM uses OpenGL NDC, Vulkan is Y-inverted
-//
-//    memcpy(uniformBufferMapped, &ubo, sizeof(ubo));
-//}
+void VtpPointRenderer::buildCommandBufferInstance() {
+    VkCommandBuffer cmdBuffer = commandBuffers[currentBuffer];
+    VkCommandBufferBeginInfo cmdBufInfo{
+      .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+    };
 
+    VkClearValue clearValues[2]{};
+    clearValues[0].color = { { 1.0f, 1.0f, 1.0f, 0.0f } };
+    clearValues[1].depthStencil = { 1.0f, 0 };
 
+    VkRenderPassBeginInfo renderPassBeginInfo{};
+    renderPassBeginInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+    renderPassBeginInfo.renderPass = renderPass;
+    renderPassBeginInfo.renderArea.extent.width = width;
+    renderPassBeginInfo.renderArea.extent.height = height;
+    renderPassBeginInfo.clearValueCount = 2;
+    renderPassBeginInfo.pClearValues = clearValues;
+    renderPassBeginInfo.framebuffer = swapChainFramebuffers[currentImageIndex];
+
+    VkResult result = vkBeginCommandBuffer(cmdBuffer, &cmdBufInfo);
+    if (result != VK_SUCCESS) {
+        throw std::runtime_error("failed to begin command buffer ");
+    }
+
+    vkCmdBeginRenderPass(cmdBuffer, &renderPassBeginInfo, VK_SUBPASS_CONTENTS_INLINE);
+    VkViewport viewport{
+        .width = static_cast<float>(width),
+        .height = static_cast<float>(height),
+        .minDepth = 0.0f,
+        .maxDepth = 1.0f,
+    };
+    vkCmdSetViewport(cmdBuffer, 0, 1, &viewport);
+
+    VkRect2D scissor{};
+    scissor.extent.width = width;
+    scissor.extent.height = height;
+    scissor.offset.x = 0;
+    scissor.offset.y = 0;
+    vkCmdSetScissor(cmdBuffer, 0, 1, &scissor);
+
+    vkCmdBindDescriptorSets(cmdBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1, &descriptorSets[currentBuffer], 0, nullptr);//???
+    vkCmdBindPipeline(cmdBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, graphicsPipeline);
+
+    VkBuffer vertexBuffers[] = { instanceModel.vertexBuffer.buffer, vertexBuffer};
+    VkDeviceSize offsets[] = { 0, 0 };
+    // 从 binding 0 开始，绑定 2 个缓冲
+    vkCmdBindVertexBuffers(cmdBuffer, 0, 2, vertexBuffers, offsets);
+    vkCmdBindIndexBuffer(cmdBuffer, instanceModel.indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
+
+    //??考虑index
+    // vkCmdDraw用于非索引绘制、顺序访问顶点、不支持顶点复用
+    // vkCmdDrawIndexed索引绘制，通过索引缓冲区访问顶点，支持顶点复用，需要用顶点缓冲区+索引缓冲区
+    vkCmdDrawIndexed(cmdBuffer, instanceModel.indices.size(), vertices.size(), 0, 0, 0);
+    vkCmdEndRenderPass(cmdBuffer);
+    result = vkEndCommandBuffer(cmdBuffer);
+    if (result != VK_SUCCESS) {
+        throw std::runtime_error("failed to end command buffer ");
+    }
+}
 void VtpPointRenderer::updateUniformBuffers()
 {
     uniformData.projection = camera.matrices.perspective;
@@ -1468,4 +1638,64 @@ void VtpPointRenderer::submitFrame(bool skipQueueSubmit) {
 		throw std::runtime_error("failed to present swap chain image!");
     }
 	currentBuffer = (currentBuffer + 1) % maxConcurrentFrames; //切换到下一个工作台
+}
+
+
+
+/******用intancedata创建一个buffer********/
+void VtpPointRenderer::prepareInstanceModelData() {
+    // 创建顶点缓冲区
+	instanceModel.indexBuffer.device = device;
+	instanceModel.vertexBuffer.device = device;
+    //先把data传到staging，再传到目标
+    vks::Buffer stagingBuffer;
+    VkResult result = createBuffer(
+        VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+        &stagingBuffer,
+        instanceModel.vertices.size() * sizeof(SphereVertex),
+        instanceModel.vertices.data()
+    );
+    if (result != VK_SUCCESS) {
+        throw std::runtime_error("Failed to create vertex buffer!");
+    }
+
+    result= createBuffer(
+        VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+        &instanceModel.vertexBuffer,
+        instanceModel.vertices.size() * sizeof(SphereVertex)
+    );
+    if (result != VK_SUCCESS) {
+        throw std::runtime_error("Failed to create vertex buffer!");
+    }
+	copyBuffer(stagingBuffer.buffer, instanceModel.vertexBuffer.buffer, stagingBuffer.size);
+    stagingBuffer.destroy();
+    
+    // 创建索引缓冲区
+    result = createBuffer(
+        VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+        &stagingBuffer,
+        instanceModel.indices.size() * sizeof(uint32_t),
+        instanceModel.indices.data()
+    );
+    if (result != VK_SUCCESS) {
+        throw std::runtime_error("Failed to create vertex buffer!");
+    }
+    result = createBuffer(
+        VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+        &instanceModel.indexBuffer,
+        instanceModel.indices.size() * sizeof(uint32_t)
+    );
+    if (result != VK_SUCCESS) {
+        throw std::runtime_error("Failed to create vertex buffer!");
+    }
+    copyBuffer(stagingBuffer.buffer, instanceModel.indexBuffer.buffer, stagingBuffer.size);
+    stagingBuffer.destroy();
+
+    if (result != VK_SUCCESS) {
+        throw std::runtime_error("Failed to create index buffer!");
+    }
 }
