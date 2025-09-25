@@ -25,7 +25,7 @@ void VtpPointRenderer::initVulkan() {
     pickPhysicalDevice();       // 4. 选择物理设备 (GPU)
     createLogicalDevice();      // 5. 创建逻辑设备和队列
     vkGetPhysicalDeviceMemoryProperties(physicalDevice, &memoryProperties);
-
+    findDepthFormat();//明确depthFormat，这里可以修改
     // =================================================================
     // 阶段 2: 交换链 (与显示相关的部分)
     // =================================================================
@@ -33,9 +33,6 @@ void VtpPointRenderer::initVulkan() {
     createImageViews();         // 7. 为交换链中的每个图像创建视图
 
     // =================================================================
-    // 
-    // 
-    //     // =================================================================
     // 阶段 4: 帧缓冲与命令处理
     // =================================================================
     createCommandPool();        // 12. 创建命令池
@@ -43,6 +40,8 @@ void VtpPointRenderer::initVulkan() {
     // 阶段 3: 图形管线 (核心渲染状态设置)
     // 必须按照严格的依赖顺序创建
     // =================================================================
+
+    setupDepthStencil();//深度缓冲资源
     createRenderPass();         // 8. 创建渲染流程 (定义渲染的附件和子流程)
     // createPipelineLayout();  // 注意: 您的代码里没有这个函数，但它通常在这里
                                 // 它依赖于 DescriptorSetLayout，被 Pipeline 创建所依赖
@@ -85,6 +84,10 @@ VtpPointRenderer::~VtpPointRenderer() {
     }
     surface = VK_NULL_HANDLE;
     swapChain = VK_NULL_HANDLE;
+
+	vkDestroyImageView(device, depthStencil.view, nullptr);
+	vkDestroyImage(device, depthStencil.image, nullptr);
+    vkFreeMemory(device, depthStencil.memory, nullptr);
 
     if (descriptorPool != VK_NULL_HANDLE) {
         vkDestroyDescriptorPool(device, descriptorPool, nullptr);
@@ -546,24 +549,41 @@ void VtpPointRenderer::createImageViews() {
 }
 
 void VtpPointRenderer::createRenderPass() {
-    VkAttachmentDescription colorAttachment{};
-    colorAttachment.format = swapChainImageFormat;
-    colorAttachment.samples = VK_SAMPLE_COUNT_1_BIT;
-    colorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-    colorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    colorAttachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-    colorAttachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-    colorAttachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    colorAttachment.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    std::array<VkAttachmentDescription, 2> attachments{
+        // Color attachment
+        VkAttachmentDescription{
+            .format = swapChainImageFormat,
+            .samples = VK_SAMPLE_COUNT_1_BIT,
+            .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+            .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+            .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+            .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+            .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+            .finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
+        },
+        // Depth attachment
+        VkAttachmentDescription{
+            .format = depthFormat,
+            .samples = VK_SAMPLE_COUNT_1_BIT,
+            .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+            .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+            .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+            .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+            .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+            .finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+        }
+    };
 
-    VkAttachmentReference colorAttachmentRef{};
-    colorAttachmentRef.attachment = 0;
-    colorAttachmentRef.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-
-    VkSubpassDescription subpass{};
-    subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-    subpass.colorAttachmentCount = 1;
-    subpass.pColorAttachments = &colorAttachmentRef;
+    VkAttachmentReference colorReference{ .attachment = 0, .layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL };
+    VkAttachmentReference depthReference{ .attachment = 1, .layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL };
+    
+    //子通道
+    VkSubpassDescription subpassDescription{
+        .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
+        .colorAttachmentCount = 1,
+        .pColorAttachments = &colorReference,
+        .pDepthStencilAttachment = &depthReference,
+    };
 
     VkSubpassDependency dependency{};
     dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
@@ -575,10 +595,10 @@ void VtpPointRenderer::createRenderPass() {
 
     VkRenderPassCreateInfo renderPassInfo{};
     renderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
-    renderPassInfo.attachmentCount = 1;
-    renderPassInfo.pAttachments = &colorAttachment;
+    renderPassInfo.attachmentCount = static_cast<uint32_t>(attachments.size());
+    renderPassInfo.pAttachments = attachments.data();
     renderPassInfo.subpassCount = 1;
-    renderPassInfo.pSubpasses = &subpass;
+    renderPassInfo.pSubpasses = &subpassDescription;
     renderPassInfo.dependencyCount = 1;
     renderPassInfo.pDependencies = &dependency;
 
@@ -817,6 +837,14 @@ void VtpPointRenderer::createGraphicsPipeline_GeometryShader() {
     vkDestroyShaderModule(device, vertShaderModule, nullptr);
 }
 void VtpPointRenderer::createGraphicsPipeline_InstanceRendering() {
+    //layout
+    VkPipelineLayoutCreateInfo pipelineLayoutInfo{};
+    pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    pipelineLayoutInfo.setLayoutCount = 1;
+    pipelineLayoutInfo.pSetLayouts = &descriptorSetLayout;
+
+    
+    
     auto vertShaderCode = readFile(SHADER_DIR + "vert.spv");
     auto fragShaderCode = readFile(SHADER_DIR + "frag.spv");
     VkShaderModule vertShaderModule = createShaderModule(vertShaderCode);
@@ -877,6 +905,20 @@ void VtpPointRenderer::createGraphicsPipeline_InstanceRendering() {
     rasterizer.depthBiasEnable = VK_FALSE;
 
     //考虑添加深度测试
+    // 添加深度模板状态
+    VkPipelineDepthStencilStateCreateInfo depthStencilInfo{};
+    depthStencilInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+    depthStencilInfo.depthTestEnable = VK_TRUE;
+    depthStencilInfo.depthWriteEnable = VK_TRUE;
+    depthStencilInfo.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+    depthStencilInfo.back.compareOp = VK_COMPARE_OP_ALWAYS;
+    depthStencilInfo.depthBoundsTestEnable = VK_FALSE;
+    //depthStencilInfo.minDepthBounds = 0.0f;
+    //depthStencilInfo.maxDepthBounds = 1.0f;
+    //depthStencilInfo.stencilTestEnable = VK_FALSE;
+    //depthStencilInfo.front = {};
+    //depthStencilInfo.back = {};
+
     VkPipelineMultisampleStateCreateInfo multisampling{};
     multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
     multisampling.sampleShadingEnable = VK_FALSE;
@@ -898,11 +940,7 @@ void VtpPointRenderer::createGraphicsPipeline_InstanceRendering() {
     dynamicState.dynamicStateCount = static_cast<uint32_t>(dynamicStates.size());
     dynamicState.pDynamicStates = dynamicStates.data();
 
-    VkPipelineLayoutCreateInfo pipelineLayoutInfo{};
-    pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    pipelineLayoutInfo.setLayoutCount = 1;
-    pipelineLayoutInfo.pSetLayouts = &descriptorSetLayout;
-
+    
     if (vkCreatePipelineLayout(device, &pipelineLayoutInfo, nullptr, &pipelineLayout) != VK_SUCCESS) {
         throw std::runtime_error("failed to create pipeline layout!");
     }
@@ -918,6 +956,7 @@ void VtpPointRenderer::createGraphicsPipeline_InstanceRendering() {
     pipelineInfo.pMultisampleState = &multisampling;
     pipelineInfo.pColorBlendState = &colorBlending;
     pipelineInfo.pDynamicState = &dynamicState;
+    pipelineInfo.pDepthStencilState = &depthStencilInfo;
     pipelineInfo.layout = pipelineLayout;
     pipelineInfo.renderPass = renderPass;
     pipelineInfo.subpass = 0;
@@ -933,11 +972,11 @@ void VtpPointRenderer::createGraphicsPipeline_InstanceRendering() {
 void VtpPointRenderer::createFramebuffers() {
     swapChainFramebuffers.resize(swapChainImageViews.size());
     for (size_t i = 0; i < swapChainImageViews.size(); i++) {
-        VkImageView attachments[] = { swapChainImageViews[i] };
+        const VkImageView attachments[2] = { swapChainImageViews[i],depthStencil.view};
         VkFramebufferCreateInfo framebufferInfo{};
         framebufferInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
         framebufferInfo.renderPass = renderPass;
-        framebufferInfo.attachmentCount = 1;
+        framebufferInfo.attachmentCount = 2;
         framebufferInfo.pAttachments = attachments;
         framebufferInfo.width = swapChainExtent.width;
         framebufferInfo.height = swapChainExtent.height;
@@ -1153,6 +1192,60 @@ void VtpPointRenderer::createUniformBuffers() {
     //    throw std::runtime_error("failed to create descriptor pool!");
     //}
 //}
+void VtpPointRenderer::setupDepthStencil() {
+	//1.先创建image
+    // 现在没有考虑转换到深度附件最优布局
+    //transitionImageLayout(depthImage, depthFormat,
+    //    VK_IMAGE_LAYOUT_UNDEFINED,
+    //    VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+    VkImageCreateInfo imageCI{
+        .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+        .imageType = VK_IMAGE_TYPE_2D,
+        .format = depthFormat,
+        .extent = { width, height, 1 },
+        .mipLevels = 1,
+        .arrayLayers = 1,
+        .samples = VK_SAMPLE_COUNT_1_BIT,
+        .tiling = VK_IMAGE_TILING_OPTIMAL,
+        .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
+    };
+    if (vkCreateImage(device, &imageCI, nullptr, &depthStencil.image) != VK_SUCCESS) {
+        throw std::runtime_error("Could not create depth stencil image!");
+    }
+
+    VkMemoryRequirements memReqs{};
+    vkGetImageMemoryRequirements(device, depthStencil.image, &memReqs);
+    VkMemoryAllocateInfo memAllloc{
+        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+        .allocationSize = memReqs.size,
+        .memoryTypeIndex = getMemoryType(memReqs.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
+    };
+    if (vkAllocateMemory(device, &memAllloc, nullptr, &depthStencil.memory) != VK_SUCCESS) {
+		throw std::runtime_error("Could not allocate depth stencil image memory!");
+    }
+    vkBindImageMemory(device, depthStencil.image, depthStencil.memory, 0);
+
+    VkImageViewCreateInfo imageViewCI{
+        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+        .image = depthStencil.image,
+        .viewType = VK_IMAGE_VIEW_TYPE_2D,
+        .format = depthFormat,
+        .subresourceRange = {
+            .aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT,
+            .baseMipLevel = 0,
+            .levelCount = 1,
+            .baseArrayLayer = 0,
+            .layerCount = 1,
+        }
+    };
+    // Stencil aspect should only be set on depth + stencil formats (VK_FORMAT_D16_UNORM_S8_UINT..VK_FORMAT_D32_SFLOAT_S8_UINT
+    if (depthFormat >= VK_FORMAT_D16_UNORM_S8_UINT) {
+        imageViewCI.subresourceRange.aspectMask |= VK_IMAGE_ASPECT_STENCIL_BIT;
+    }
+    if (vkCreateImageView(device, &imageViewCI, nullptr, &depthStencil.view)!=VK_SUCCESS) {
+        throw std::runtime_error("Could not create depth stencil image view!");
+    }
+}
 void VtpPointRenderer::setupDescriptors() {
     //pool
     VkDescriptorPoolSize poolSize{};
@@ -1541,6 +1634,25 @@ uint32_t VtpPointRenderer::getMemoryType(uint32_t typeFilter, VkMemoryPropertyFl
         }
     }
     throw std::runtime_error("failed to find suitable memory type!");
+}
+void VtpPointRenderer::findDepthFormat() {
+	std::vector<VkFormat> formatList = {
+		VK_FORMAT_D32_SFLOAT,
+		VK_FORMAT_D32_SFLOAT_S8_UINT,
+		VK_FORMAT_D24_UNORM_S8_UINT
+	};
+    for (auto& format : formatList)
+    {
+        VkFormatProperties formatProps;
+        vkGetPhysicalDeviceFormatProperties(physicalDevice, format, &formatProps);
+        //下面可以考虑两种VK_IMAGE_TILING_LINEAR 和VK_IMAGE_TILING_OPTIMAL 
+        if (formatProps.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)
+        {
+            depthFormat = format;
+            return;
+        }
+    }
+    throw std::runtime_error("findDepthFormat————failed to find supported format!");
 }
 void VtpPointRenderer::createCommandBuffers() {// GPU 指令的 “载体”，后续所有渲染命令（如绘制、绑定管线）都需录制到其中。
     VkCommandBufferAllocateInfo allocInfo{

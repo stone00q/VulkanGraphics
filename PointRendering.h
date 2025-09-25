@@ -133,6 +133,14 @@ private:
     VkDeviceMemory uniformBufferMemory;
     void* uniformBufferMapped;
 
+    //深度缓冲
+    struct {
+        VkImage image;
+        VkDeviceMemory memory;
+        VkImageView view;
+    } depthStencil{};
+    VkFormat depthFormat{ VK_FORMAT_UNDEFINED };
+    bool requiresStencil{ false };
 
     glm::vec3 minBounds = glm::vec3(std::numeric_limits<float>::max());
     glm::vec3 maxBounds = glm::vec3(std::numeric_limits<float>::lowest());
@@ -147,6 +155,7 @@ private:
     //添加球体model
     SphereGenerator instanceModel;
     
+
     //初始化
     void initWindow();
     void initVulkan();
@@ -215,10 +224,11 @@ private:
     // Ensure you have implementations for readFile, createShaderModule, findMemoryType, etc.
     // I will add the drawFrame back in fully as it's critical.
     //void drawFrame();
+    void setupDepthStencil();
     void setupDescriptors();
     // Assume all other necessary helper functions from a standard Vulkan setup are present
     uint32_t getMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties);
-
+    void findDepthFormat();
 
     // 创建球体缓冲区和实例数据
     void prepareInstanceModelData();
