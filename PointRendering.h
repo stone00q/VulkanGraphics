@@ -45,9 +45,9 @@ const std::vector<const char*> deviceExtensions = {
     VK_KHR_SWAPCHAIN_EXTENSION_NAME
 };
 // 相关readFile文件路径常量
-const std::string VTP_FILE_PATH = "E:\\graduate\\05Rendering\\Vulkan\\1.learnVulkan\\data\\particles_step_0327.vtp";
-const std::string SHADER_DIR = "shaders/";
-const uint32_t maxConcurrentFrames{ 2 };
+static const std::string VTP_FILE_PATH = "E:\\graduate\\05Rendering\\Vulkan\\1.learnVulkan\\data\\particles_step_0327.vtp";
+static const std::string SHADER_DIR = "shaders/";
+static const uint32_t maxConcurrentFrames{ 2 };
 
 
 struct Vertex {
@@ -58,6 +58,16 @@ struct UniformData {
     //glm::mat4 model;
     glm::mat4 view;
     glm::mat4 projection;
+	glm::vec3 lightPos;
+	glm::vec3 lightColor;
+	glm::vec3 viewPos;//相机位置
+    
+    // PBR参数
+    float metallic;        // 金属度
+    float roughness;       // 粗糙度
+    float ao;              // 环境光遮蔽
+    float exposure;        // 曝光度
+    float gamma;           // Gamma校正
     //float pointSize;
 };
 struct QueueFamilyIndices {

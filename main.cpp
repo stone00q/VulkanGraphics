@@ -1163,9 +1163,10 @@
 
 
 
-#include "PointRendering.h"
+//#include "PointRendering.h"
+#include "CookTorrance.h"
 int main() {
-    VtpPointRenderer app;
+    CookTorrance app;
     try {
         app.run();
     }

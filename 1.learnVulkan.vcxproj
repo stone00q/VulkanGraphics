@@ -161,15 +161,15 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="CookTorrance.cpp" />
     <ClCompile Include="main.cpp" />
-    <ClCompile Include="PointRendering.cpp" />
     <ClCompile Include="SphereGenerator.cpp" />
     <ClCompile Include="SphereGenerator.h" />
     <ClCompile Include="VulkanBuffer.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="camera.hpp" />
-    <ClInclude Include="PointRendering.h" />
+    <ClInclude Include="CookTorrance.h" />
     <ClInclude Include="VulkanBuffer.h" />
   </ItemGroup>
   <ItemGroup>

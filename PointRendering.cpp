@@ -1267,7 +1267,7 @@ void VtpPointRenderer::setupDescriptors() {
     uboLayoutBinding.binding = 0;
     uboLayoutBinding.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
     uboLayoutBinding.descriptorCount = 1;
-    uboLayoutBinding.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+    uboLayoutBinding.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;//同时支持顶点和片段着色器
     uboLayoutBinding.pImmutableSamplers = nullptr;
 
     VkDescriptorSetLayoutCreateInfo layoutInfo{};
@@ -1569,6 +1569,19 @@ void VtpPointRenderer::updateUniformBuffers()
 {
     uniformData.projection = camera.matrices.perspective;
     uniformData.view = camera.matrices.view;
+    uniformData.viewPos = camera.position; // 相机位置
+
+    // 设置光源参数
+    uniformData.lightPos = glm::vec3(2.0f, 5.0f, 2.0f); // 光源位置
+    //uniformData.lightColor = glm::vec3(1.0f, 1.0f, 1.0f); // 白色光源
+    uniformData.lightColor = glm::vec3(500.0f, 500.0f, 500.0f); // PBR中使用更高的强度值
+    
+    // PBR材质参数
+    uniformData.metallic = 0.5f;
+    uniformData.roughness = 0.5f;
+    uniformData.ao = 1.0f;
+    uniformData.exposure = 4.5f;
+    uniformData.gamma = 2.2f;
     // Animate asteroids
     //if (!paused) {
     //    uniformData.locSpeed += frameTimer * 0.35f;

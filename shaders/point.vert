@@ -8,26 +8,30 @@ layout(location = 1) in vec3 inSphereNormal;
 layout(location = 2) in vec3 inInstancePos;
 layout(location = 3) in vec3 inInstanceColor;
 
-// UBO£º´ÓC++½ÓÊÕÍ³Ò»»º³å¶ÔÏó
-// binding = 0 ¶ÔÓ¦ÃèÊö·û¼¯ÖĞµÄ0ºÅ°ó¶¨
-// ÄÚ²¿½á¹¹±ØĞëÓëC++ÖĞµÄUniformBufferObject½á¹¹ÌåÍêÈ«Ò»ÖÂ
+// Uniformbufferï¼Œè¿™é‡Œçš„blinnphongä¸­çš„ç¯å¢ƒå…‰å¼ºåº¦ã€é«˜å…‰æŒ‡æ•°å’Œç¯å¢ƒå…‰å¼ºåº¦éƒ½ç»™äº†æŒ‡å®šæ•°å­—
 layout(binding = 0) uniform UniformData {
     mat4 view;
     mat4 projection;
+    vec3 lightPos;
+	vec3 lightColor;
+	vec3 viewPos;//ç›¸æœºä½ç½®
+    float metallic;
+    float roughness;
+    float ao;
+    float exposure;
+    float gamma;
 } ubo;
 
-// Êä³ö£º´«µİ¸øÆ¬Ôª×ÅÉ«Æ÷µÄÊı¾İ
-layout(location = 0) out vec3 fragColor;
-layout(location = 1) out vec3 fragNormal;
-layout(location = 2) out vec3 fragPosWorld;
-
+// è¾“å‡ºåˆ°ç‰‡æ®µç€è‰²å™¨
+layout(location = 0) out vec3 fragWorldPos;
+layout(location = 1) out vec3 fragWorldNormal;
+layout(location = 2) out vec3 fragAlbedo ;
 void main() {
     vec3 worldPos = inInstancePos + inSpherePos; 
     gl_Position = ubo.projection * ubo.view * vec4(worldPos, 1.0);
 
-    // ´«µİÊı¾İ¸øÆ¬Ôª×ÅÉ«Æ÷
-    fragColor = inInstanceColor;
-    fragPosWorld = worldPos;
-    // ¼òµ¥´«µİ·¨Ïß£¬¸ü¾«È·µÄ¼ÆËãĞèÒª¿¼ÂÇ·ÇµÈ±ÈËõ·Å
-    fragNormal = inSphereNormal; 
+    //éœ€è¦è€ƒè™‘ä¸‹
+    fragAlbedo = inInstanceColor;
+    fragWorldPos = worldPos;
+    fragWorldNormal = inSphereNormal; 
 }
